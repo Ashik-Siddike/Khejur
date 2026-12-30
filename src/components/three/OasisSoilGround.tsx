@@ -353,6 +353,8 @@ export const OasisSoilGround = forwardRef<THREE.Group, OasisSoilGroundProps>(
               color={isDark ? tintHex(rock.color, 0.44) : rock.color}
               roughness={0.95}
               metalness={0.0}
+              transparent
+              depthWrite
             />
           </mesh>
         ))}
@@ -370,6 +372,8 @@ export const OasisSoilGround = forwardRef<THREE.Group, OasisSoilGroundProps>(
               color={isDark ? tintHex(chip.color, 0.5) : chip.color}
               roughness={0.98}
               metalness={0.0}
+              transparent
+              depthWrite
             />
           </mesh>
         ))}

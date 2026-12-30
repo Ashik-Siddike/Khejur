@@ -5,7 +5,9 @@ import { Gift, Check } from "lucide-react";
 import type { GiftPresetRecord, ProductRecord } from "@/lib/types";
 import type { Locale } from "@/components/SiteHeader";
 import { ambientAudio } from "@/lib/ambientAudio";
-import { formatBdt, getGiftText, getProductText, toBnDigits } from "@/lib/i18nBn";
+import { formatBdt, getGiftText, toBnDigits } from "@/lib/i18nBn";
+
+const DEFAULT_GIFT_TRAY_IMAGE = "/images/gifting/karam-tray.jpg";
 
 interface GiftingChapterProps {
   brandName: string;
@@ -19,11 +21,10 @@ export function GiftingChapter({
   brandName,
   locale,
   gifts,
-  products,
   onAddGiftBox,
 }: GiftingChapterProps) {
   const [presetId, setPresetId] = useState(gifts[0]?.id ?? "tasting-flight");
-  const [drawerOpen, setDrawerOpen] = useState(0.56);
+  const [drawerOpen, setDrawerOpen] = useState(0.68);
   const [note, setNote] = useState("");
   const [addedFeedback, setAddedFeedback] = useState(false);
 
@@ -34,9 +35,6 @@ export function GiftingChapter({
   const displayNote = note || defaultNote;
 
   const preset = gifts.find((p) => p.id === presetId) ?? gifts[0];
-  const slotVarieties = (preset?.defaultIds ?? [])
-    .map((id) => products.find((v) => v.id === id))
-    .filter((v): v is NonNullable<typeof v> => Boolean(v));
 
   if (!preset) return null;
   const gtx = getGiftText(preset, locale);
@@ -64,50 +62,22 @@ export function GiftingChapter({
                 <span className="font-arabic text-base">هَدِيَّة</span>
               </div>
 
-              {/* Nestled jewel-like date cavities OR full custom uploaded gift-box flat-lay photo */}
-              {preset.imageUrl ? (
-                <div className="relative flex-1 my-2 rounded-lg overflow-hidden border border-[#B88B4A]/35">
-                  <img
-                    src={preset.imageUrl}
-                    alt={gtx.name}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              ) : (
+              {/* Single cohesive editorial gift-tray photograph filling the walnut keepsake tray */}
+              <div className="relative flex-1 my-2 rounded-lg overflow-hidden border border-[#B88B4A]/35 bg-[#1E120C]">
+                <img
+                  src={preset.imageUrl || DEFAULT_GIFT_TRAY_IMAGE}
+                  alt={gtx.name}
+                  className="w-full h-full object-cover object-center"
+                />
                 <div
-                  className={`grid gap-2.5 my-2 flex-1 ${
-                    slotVarieties.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"
-                  }`}
-                >
-                  {slotVarieties.map((v) => {
-                    const vtx = getProductText(v, locale);
-                    return (
-                      <div
-                        key={v.id}
-                        className="rounded-lg border border-[#B88B4A]/25 bg-[#1F130D] flex flex-col items-center justify-center p-1.5 gap-1.5"
-                      >
-                        {v.imageUrl ? (
-                          <img
-                            src={v.imageUrl}
-                            alt={vtx.name}
-                            className="w-full h-11 sm:h-12 rounded-md object-cover border border-[#B88B4A]/30"
-                          />
-                        ) : (
-                          <span
-                            className="w-8 h-11 rounded-full border border-[#EFE3CE]/15"
-                            style={{
-                              background: `radial-gradient(circle at 35% 30%, ${v.highlightHex}, ${v.skinHex})`,
-                            }}
-                          />
-                        )}
-                        <span className={`font-ui text-[11px] font-medium text-[#EFE3CE] text-center leading-tight line-clamp-1 ${locale === "bn" ? "font-bn" : ""}`}>
-                          {vtx.name.split(" ")[0]}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      "linear-gradient(to top, rgba(31,18,12,0.42) 0%, transparent 45%)",
+                  }}
+                />
+              </div>
 
               <div className={`font-ui text-xs text-[#CDB99C] truncate ${locale === "bn" ? "font-bn" : "italic"}`}>
                 “{displayNote}”

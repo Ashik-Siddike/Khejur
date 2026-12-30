@@ -13,74 +13,31 @@ import {
 import * as THREE from "three";
 import type { DateSkinId } from "@/lib/datesData";
 import type { Atmosphere } from "@/components/SiteHeader";
+import bowlLayoutsJson from "@/lib/bowlLayouts.json";
 import { WebGLGuard } from "./WebGLGuard";
 
 const DRACO_PATH = "/draco/";
-const BOWL_PATH = "/models/showcase/glass_bowl.glb?v=4";
+const BOWL_PATH = "/models/showcase/glass_bowl.glb?v=5";
 
 const MODEL_PATHS: Record<DateSkinId, string> = {
-  medjool: "/models/showcase/medjool.glb?v=4",
-  ajwa: "/models/showcase/ajwa.glb?v=4",
-  sukkari: "/models/showcase/sukkari.glb?v=4",
-  barhi: "/models/showcase/barhi.glb?v=4",
+  medjool: "/models/showcase/medjool.glb?v=6",
+  ajwa: "/models/showcase/ajwa.glb?v=6",
+  sukkari: "/models/showcase/sukkari.glb?v=6",
+  barhi: "/models/showcase/barhi.glb?v=5",
 };
 
-// Authentic per-cultivar scale inside our 3.36-unit wide glass bowl (rim at y = 1.818)
-const CULTIVAR_SCALE: Record<DateSkinId, number> = {
-  medjool: 0.62,
-  ajwa: 0.64,
-  sukkari: 0.63,
-  barhi: 0.54, // barhi.glb is slightly wider (1.27 vs ~1.00)
-};
-
-// Deterministic 26-date layered nestled packing strictly inside Bowl_01's measured Y-up cavity.
-// Local date axis is Y (upright), so rotX near PI/2 lays each date organically on its side/diagonal.
-interface DateSlot {
+interface PhysicsDateSlot {
   pos: [number, number, number];
-  rot: [number, number, number];
-  scaleJitter: number;
+  quat: [number, number, number, number]; // [x, y, z, w]
+  scale: number;
 }
 
-const BOWL_SLOTS: DateSlot[] = [
-  // Layer 1 — resting deep inside the curved bottom floor (y = 0.36..0.52, inner R <= 0.68)
-  { pos: [0.02, 0.36, -0.02], rot: [1.54, 0.35, 0.14], scaleJitter: 1.03 },
-  { pos: [0.54, 0.49, -0.22], rot: [1.38, 1.25, -0.28], scaleJitter: 0.96 },
-  { pos: [-0.53, 0.48, -0.18], rot: [1.34, 2.18, 0.25], scaleJitter: 0.98 },
-  { pos: [0.16, 0.50, 0.52], rot: [1.44, 0.82, 0.18], scaleJitter: 0.96 },
-  { pos: [-0.22, 0.51, -0.51], rot: [1.36, 2.86, -0.22], scaleJitter: 0.98 },
-  { pos: [0.44, 0.54, 0.40], rot: [1.28, 1.94, 0.22], scaleJitter: 0.95 },
-
-  // Layer 2 — mid belly hugging the curved glass wall (y = 0.84..1.02, inner R <= 0.90)
-  { pos: [0.80, 0.86, 0.26], rot: [1.26, 0.58, 0.34], scaleJitter: 1.01 },
-  { pos: [-0.80, 0.87, 0.22], rot: [1.30, 1.92, -0.32], scaleJitter: 0.99 },
-  { pos: [0.76, 0.92, -0.38], rot: [1.36, 2.58, -0.22], scaleJitter: 1.03 },
-  { pos: [-0.70, 0.90, -0.46], rot: [1.24, 0.26, 0.30], scaleJitter: 0.97 },
-  { pos: [0.05, 0.91, -0.82], rot: [1.46, 1.62, 0.15], scaleJitter: 1.00 },
-  { pos: [-0.02, 0.90, 0.82], rot: [1.38, 3.04, -0.18], scaleJitter: 1.02 },
-  { pos: [0.06, 0.88, 0.02], rot: [1.56, 1.08, 0.10], scaleJitter: 1.04 },
-
-  // Layer 3 — full shoulder nestled right at the rim line (y = 1.24..1.42, inner R <= 1.02)
-  { pos: [0.86, 1.28, -0.04], rot: [1.24, 1.54, 0.28], scaleJitter: 1.03 },
-  { pos: [-0.84, 1.30, -0.08], rot: [1.28, 1.76, -0.28], scaleJitter: 1.01 },
-  { pos: [0.46, 1.33, -0.74], rot: [1.30, 2.34, 0.24], scaleJitter: 0.99 },
-  { pos: [-0.44, 1.31, -0.72], rot: [1.36, 0.74, -0.22], scaleJitter: 1.02 },
-  { pos: [0.44, 1.31, 0.72], rot: [1.28, 0.18, -0.26], scaleJitter: 1.04 },
-  { pos: [-0.46, 1.29, 0.72], rot: [1.34, 2.66, 0.24], scaleJitter: 0.97 },
-  { pos: [0.04, 1.32, -0.10], rot: [1.52, 2.04, 0.16], scaleJitter: 1.01 },
-  { pos: [0.22, 1.36, 0.34], rot: [1.46, 0.92, -0.18], scaleJitter: 0.98 },
-
-  // Layer 4 — appetizing heaped crown peeking gently above the crystal rim (y = 1.62..1.94)
-  { pos: [0.48, 1.65, -0.22], rot: [1.38, 0.56, -0.24], scaleJitter: 1.05 },
-  { pos: [-0.46, 1.67, -0.24], rot: [1.36, 2.16, 0.26], scaleJitter: 1.02 },
-  { pos: [0.02, 1.64, 0.44], rot: [1.44, 1.40, 0.16], scaleJitter: 1.03 },
-  { pos: [-0.14, 1.81, 0.08], rot: [1.50, 2.68, -0.12], scaleJitter: 1.00 },
-  { pos: [0.16, 1.91, -0.12], rot: [1.48, 0.88, 0.14], scaleJitter: 1.04 },
-];
+const BOWL_LAYOUTS = bowlLayoutsJson as Record<DateSkinId, PhysicsDateSlot[]>;
 
 const CALYX_COLORS: Record<DateSkinId, string> = {
-  medjool: "#3D2413",
-  ajwa: "#331D12",
-  sukkari: "#6E431E",
+  medjool: "#3B1E10",
+  ajwa: "#2E1911",
+  sukkari: "#6D4115",
   barhi: "#6D5E26",
 };
 
@@ -100,7 +57,8 @@ function InstancedDatePile({
   const { scene } = useGLTF(MODEL_PATHS[id], DRACO_PATH);
   const groupRef = useRef<THREE.Group>(null);
   const scaleRef = useRef(active ? 1 : 0.001);
-  const riseRef = useRef(active ? 0 : -0.18);
+  const riseRef = useRef(active ? 0 : -0.14);
+  const slots = BOWL_LAYOUTS[id];
 
   const parts = useMemo<ExtractedPart[]>(() => {
     const out: ExtractedPart[] = [];
@@ -109,36 +67,69 @@ function InstancedDatePile({
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-        const mat = rawMat.clone() as THREE.MeshStandardMaterial;
+        const stdRaw = rawMat as THREE.MeshStandardMaterial;
         const isCalyx =
-          mat.name.toLowerCase().includes("calyx") ||
+          stdRaw.name.toLowerCase().includes("calyx") ||
           mesh.name.toLowerCase().includes("calyx");
 
-        mat.metalness = 0.0;
+        let mat: THREE.Material;
         if (isCalyx) {
-          // Ground calyx caps into natural matte woody tones so they never read as bright stickers
-          mat.map = null;
-          mat.color = new THREE.Color(CALYX_COLORS[id]);
-          mat.roughness = 0.96;
-          mat.envMapIntensity = 0.15;
+          const cMat = stdRaw.clone();
+          cMat.map = null;
+          cMat.color = new THREE.Color(CALYX_COLORS[id]);
+          cMat.metalness = 0.0;
+          cMat.roughness = 0.96;
+          cMat.envMapIntensity = 0.14;
+          cMat.needsUpdate = true;
+          mat = cMat;
         } else {
-          // Keep baked photographic roughnessMap authoritative (multiplier = 1.0!)
-          if (mat.roughnessMap) {
-            mat.roughness = 1.0;
+          // Use MeshPhysicalMaterial so Medjool gets real sticky waxy glaze and Ajwa gets velvety leather sheen!
+          const phys = new THREE.MeshPhysicalMaterial({
+            name: stdRaw.name,
+            map: stdRaw.map ?? null,
+            normalMap: stdRaw.normalMap ?? null,
+            roughnessMap: stdRaw.roughnessMap ?? null,
+            color: new THREE.Color("#FFFFFF"),
+            metalness: 0.0,
+            roughness: stdRaw.roughnessMap ? 1.0 : stdRaw.roughness,
+          });
+          if (phys.map) phys.map.anisotropy = 4;
+          if (phys.normalMap) {
+            phys.normalScale =
+              id === "ajwa"
+                ? new THREE.Vector2(1.55, 1.55)
+                : id === "medjool"
+                ? new THREE.Vector2(1.4, 1.4)
+                : id === "sukkari"
+                ? new THREE.Vector2(1.38, 1.38)
+                : new THREE.Vector2(1.0, 1.0);
           }
-          if (mat.map) {
-            mat.map.anisotropy = 4;
-          }
-          // Subtle matte-satin organic reflection so dates look real, NEVER glossy plastic!
-          mat.envMapIntensity = id === "ajwa" ? 0.55 : id === "barhi" ? 0.95 : 0.68;
-          // Preserve faint natural velvety bloom on Ajwa / rich amber lift on Medjool
-          if (id === "ajwa") {
-            mat.color = new THREE.Color("#F4ECE6");
+          if (id === "medjool") {
+            phys.clearcoat = 0.62;
+            phys.clearcoatRoughness = 0.14;
+            phys.reflectivity = 0.72;
+            phys.envMapIntensity = 1.38;
+          } else if (id === "ajwa") {
+            phys.clearcoat = 0.18;
+            phys.clearcoatRoughness = 0.38;
+            phys.sheen = 0.42;
+            phys.sheenRoughness = 0.68;
+            phys.sheenColor = new THREE.Color("#B8A08B");
+            phys.reflectivity = 0.45;
+            phys.envMapIntensity = 1.12;
+          } else if (id === "barhi") {
+            phys.clearcoat = 0.25;
+            phys.clearcoatRoughness = 0.28;
+            phys.envMapIntensity = 0.92;
           } else {
-            mat.color = new THREE.Color("#FFFFFF");
+            phys.clearcoat = 0.48;
+            phys.clearcoatRoughness = 0.14;
+            phys.reflectivity = 0.65;
+            phys.envMapIntensity = 1.18;
           }
+          phys.needsUpdate = true;
+          mat = phys;
         }
-        mat.needsUpdate = true;
 
         out.push({
           geometry: mesh.geometry,
@@ -153,23 +144,19 @@ function InstancedDatePile({
   const meshRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
 
   useEffect(() => {
-    const baseScale = CULTIVAR_SCALE[id];
     const slotMat = new THREE.Matrix4();
     const finalMat = new THREE.Matrix4();
     const quat = new THREE.Quaternion();
-    const euler = new THREE.Euler();
     const pos = new THREE.Vector3();
     const scl = new THREE.Vector3();
 
     parts.forEach((part, pIdx) => {
       const inst = meshRefs.current[pIdx];
       if (!inst) return;
-      BOWL_SLOTS.forEach((slot, sIdx) => {
+      slots.forEach((slot, sIdx) => {
         pos.set(slot.pos[0], slot.pos[1], slot.pos[2]);
-        euler.set(slot.rot[0], slot.rot[1], slot.rot[2], "XYZ");
-        quat.setFromEuler(euler);
-        const s = baseScale * slot.scaleJitter;
-        scl.set(s, s, s);
+        quat.set(slot.quat[0], slot.quat[1], slot.quat[2], slot.quat[3]);
+        scl.set(slot.scale, slot.scale, slot.scale);
         slotMat.compose(pos, quat, scl);
         finalMat.multiplyMatrices(slotMat, part.localMatrix);
         inst.setMatrixAt(sIdx, finalMat);
@@ -177,11 +164,11 @@ function InstancedDatePile({
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingSphere();
     });
-  }, [parts, id]);
+  }, [parts, slots]);
 
   useEffect(() => {
     if (active) {
-      riseRef.current = -0.14;
+      riseRef.current = -0.10;
     }
   }, [active]);
 
@@ -193,7 +180,7 @@ function InstancedDatePile({
 
     const targetScale = active ? 1 : 0.001;
     scaleRef.current = THREE.MathUtils.lerp(scaleRef.current, targetScale, smooth);
-    riseRef.current = THREE.MathUtils.lerp(riseRef.current, active ? 0 : -0.14, smooth);
+    riseRef.current = THREE.MathUtils.lerp(riseRef.current, active ? 0 : -0.10, smooth);
 
     g.scale.setScalar(scaleRef.current);
     g.position.y = riseRef.current;
@@ -208,7 +195,7 @@ function InstancedDatePile({
           ref={(el) => {
             meshRefs.current[pIdx] = el;
           }}
-          args={[part.geometry, part.material, BOWL_SLOTS.length]}
+          args={[part.geometry, part.material, slots.length]}
           renderOrder={1}
         />
       ))}
@@ -229,7 +216,7 @@ function CrystalGlassBowl({ atmosphere }: { atmosphere: Atmosphere }) {
         mesh.material = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color(isDark ? "#EDE1CE" : "#F3EBDC"),
           transparent: true,
-          opacity: isDark ? 0.24 : 0.20,
+          opacity: isDark ? 0.22 : 0.18,
           roughness: 0.06,
           metalness: 0.06,
           reflectivity: 0.95,
@@ -244,11 +231,9 @@ function CrystalGlassBowl({ atmosphere }: { atmosphere: Atmosphere }) {
     return clone;
   }, [scene, isDark]);
 
-  // Crisp subtle edge rim + warm glass base thickness accent so the bowl contour reads unmistakably!
   return (
     <group>
       <primitive object={glassMesh} />
-      {/* Subtle rim ring highlight seated right at Bowl_01 rim (y = 1.812, r = 1.645) */}
       <mesh position={[0, 1.812, 0]} rotation={[Math.PI / 2, 0, 0]} renderOrder={4}>
         <torusGeometry args={[1.64, 0.018, 12, 72]} />
         <meshPhysicalMaterial
@@ -261,7 +246,6 @@ function CrystalGlassBowl({ atmosphere }: { atmosphere: Atmosphere }) {
           depthWrite={false}
         />
       </mesh>
-      {/* Subtle thick glass base refraction disc */}
       <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={0}>
         <circleGeometry args={[0.92, 48]} />
         <meshBasicMaterial
@@ -303,7 +287,6 @@ function ShowcaseWorld({
     const baseScale = isCompact ? 0.84 : 0.96;
     g.scale.setScalar(THREE.MathUtils.lerp(g.scale.x, baseScale, smooth));
 
-    // Gentle living hover tilt responsive to pointer — calm, museum-weight!
     const px = pointerRef.current.inside ? pointerRef.current.x : 0;
     const py = pointerRef.current.inside ? pointerRef.current.y : 0;
 
@@ -330,12 +313,12 @@ function ShowcaseWorld({
       />
       <directionalLight
         position={[4.8, 3.0, 2.8]}
-        intensity={isDark ? 1.10 : 1.25}
+        intensity={isDark ? 1.15 : 1.28}
         color="#EFE0C6"
       />
       <directionalLight
         position={[0.0, 4.2, -5.0]}
-        intensity={isDark ? 1.85 : 1.55}
+        intensity={isDark ? 1.9 : 1.6}
         color="#F1C37E"
       />
 
@@ -398,7 +381,7 @@ function ShowcaseWorld({
         rotateSpeed={0.8}
         autoRotate={!isInteracting}
         autoRotateSpeed={0.85}
-        minPolarAngle={Math.PI * 0.16}
+        minPolarAngle={Math.PI * 0.14}
         maxPolarAngle={Math.PI * 0.49}
       />
     </>
@@ -443,13 +426,13 @@ export function DateShowcaseScene({
       >
         <Canvas
           dpr={[1, 2]}
-          camera={{ position: [0, 2.25, 5.25], fov: 34, near: 0.1, far: 40 }}
+          camera={{ position: [0, 2.38, 5.15], fov: 34, near: 0.1, far: 40 }}
           gl={{
             antialias: true,
             alpha: true,
             powerPreference: "high-performance",
             toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.06,
+            toneMappingExposure: 1.08,
           }}
         >
           <AdaptiveDpr pixelated />

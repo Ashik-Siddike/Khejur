@@ -67,13 +67,57 @@ function PollenAtmosphere({ isDark }: { isDark: boolean }) {
   );
 }
 
+/** Helper: injects a 0-cost GPU ripening stage ramp (0=unripe Kimri green → 0.42=golden Khalal → 0.74=honey Rutab → 1.0=Tamr mahogany) */
+function attachRipeningShader(
+  mat: THREE.MeshStandardMaterial,
+  ripenUniform: { value: number }
+) {
+  mat.customProgramCacheKey = () => "mc-kadi-ripen-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRipen = ripenUniform;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform float uRipen;`
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+{
+  float mcLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  float mcTone = clamp(0.55 + mcLuma * 2.15, 0.40, 1.35);
+  // Linear RGB targets: fresh unripe Kimri green -> sun-gold Khalal -> honey Rutab -> baked Tamr texture
+  vec3 mcKimri = vec3(0.11, 0.27, 0.024) * mcTone;
+  vec3 mcKhalal = vec3(0.66, 0.34, 0.020) * mcTone;
+  vec3 mcRutab = mix(mcKhalal, diffuseColor.rgb * vec3(1.22, 0.92, 0.68), 0.62);
+  vec3 mcCol = uRipen < 0.42
+    ? mix(mcKimri, mcKhalal, smoothstep(0.0, 0.42, uRipen))
+    : (uRipen < 0.74
+        ? mix(mcKhalal, mcRutab, smoothstep(0.42, 0.74, uRipen))
+        : mix(mcRutab, diffuseColor.rgb, smoothstep(0.74, 1.0, uRipen)));
+  diffuseColor.rgb = mcCol;
+}`
+      );
+  };
+  mat.needsUpdate = true;
+}
+
 /**
  * Renders ALL 1,414 sibling bunch dates as ONE GPU InstancedMesh
  * using `date_sibling.glb` (103 KB!) matching our Hero Date 1:1.
+ * Ripens smoothly from unripe Kimri green -> Khalal gold -> Tamr mahogany with 0 extra draw calls!
  */
-function RealKadiInstancedBunch() {
+function RealKadiInstancedBunch({
+  palmOpacityRef,
+  ripenUniformRef,
+}: {
+  palmOpacityRef: React.MutableRefObject<number>;
+  ripenUniformRef: React.MutableRefObject<{ value: number }>;
+}) {
   const sibGltf = useGLTF("/models/date_sibling.glb", DRACO_PATH);
   const meshRef = useRef<THREE.InstancedMesh>(null);
+  const wasTransRef = useRef(false);
 
   const { geometry, material } = useMemo(() => {
     let foundGeo: THREE.BufferGeometry | null = null;
@@ -86,16 +130,31 @@ function RealKadiInstancedBunch() {
           Array.isArray(m.material) ? m.material[0] : m.material
         ) as THREE.MeshStandardMaterial;
         foundMat = orig.clone();
-        foundMat.roughness = 0.9;
+        foundMat.roughness = 0.76;
         foundMat.metalness = 0.0;
         foundMat.vertexColors = false;
+        foundMat.transparent = false;
+        foundMat.opacity = 1;
+        attachRipeningShader(foundMat, ripenUniformRef.current);
       }
     });
     return {
       geometry: foundGeo ?? new THREE.SphereGeometry(0.6, 8, 8),
       material: foundMat ?? new THREE.MeshStandardMaterial({ color: "#8C421C" }),
     };
-  }, [sibGltf.scene]);
+  }, [sibGltf.scene, ripenUniformRef]);
+
+  useFrame(() => {
+    const op = THREE.MathUtils.clamp(palmOpacityRef.current, 0, 1);
+    const needTrans = op < 0.995;
+    if (needTrans !== wasTransRef.current) {
+      material.transparent = needTrans;
+      material.needsUpdate = true;
+      wasTransRef.current = needTrans;
+    }
+    material.opacity = op;
+    material.depthWrite = op > 0.35;
+  });
 
   useEffect(() => () => material.dispose(), [material]);
 
@@ -105,12 +164,13 @@ function RealKadiInstancedBunch() {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
 
+    // Neutral subtle luminance variation so Kimri green, Khalal gold & Tamr mahogany all stay pure & organic!
     const palette = [
       new THREE.Color("#FFFFFF"),
-      new THREE.Color("#E8B98D"),
-      new THREE.Color("#F5C878"),
-      new THREE.Color("#D49E7A"),
-      new THREE.Color("#C7A078"),
+      new THREE.Color("#F3EFE6"),
+      new THREE.Color("#E8E2D5"),
+      new THREE.Color("#FAF6EE"),
+      new THREE.Color("#DFD8C9"),
     ];
 
     kadiData.siblings.forEach((entry, i) => {
@@ -128,7 +188,7 @@ function RealKadiInstancedBunch() {
 
       const pIdx = mIdx === 0 ? i % 2 : i % palette.length;
       color.copy(palette[pIdx]);
-      color.multiplyScalar(0.88 + ((i * 13) % 10) * 0.024);
+      color.multiplyScalar(0.90 + ((i * 13) % 10) * 0.022);
       inst.setColorAt(i, color);
     });
 
@@ -168,6 +228,10 @@ function RealPalmAndHeroDate({
   const attachedHeroRef = useRef<THREE.Group>(null);
   const fallingDateRef = useRef<THREE.Group>(null);
   const attachedMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const palmMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const palmOpacityRef = useRef(1);
+  const palmWasTransRef = useRef(false);
+  const ripenUniformRef = useRef({ value: 0 });
   const lookTargetRef = useRef(new THREE.Vector3(-1.45, 3.85, 0.2));
 
   // Keep smooth continuous detach position locked once hp crosses 0.56 (prevents any snap/pop!)
@@ -178,26 +242,32 @@ function RealPalmAndHeroDate({
 
   const palmScene = useMemo(() => {
     const clone = palmGltf.scene.clone(true);
+    const mats: THREE.MeshStandardMaterial[] = [];
     clone.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        mats.forEach((m) => {
-          if (!m) return;
-          const std = m as THREE.MeshStandardMaterial;
-          if (m.name.toLowerCase().includes("lft")) {
+        const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const cloned = origMats.map((m) => {
+          if (!m) return m;
+          const std = (m as THREE.MeshStandardMaterial).clone();
+          if (std.name.toLowerCase().includes("lft")) {
             std.alphaTest = 0.42;
             std.side = THREE.DoubleSide;
             std.transparent = false;
             std.roughness = 0.72;
-          } else if (m.name.toLowerCase().includes("trunk")) {
+          } else if (std.name.toLowerCase().includes("trunk")) {
             std.roughness = 0.92;
           }
+          std.opacity = 1;
+          mats.push(std);
+          return std;
         });
+        mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
       }
     });
+    palmMatsRef.current = mats;
     return clone;
   }, [palmGltf.scene]);
 
@@ -209,8 +279,9 @@ function RealPalmAndHeroDate({
         const mesh = child as THREE.Mesh;
         const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
         if (mat.name.toLowerCase().includes("exocarp") || child.name.toLowerCase().includes("body")) {
-          mat.roughness = 0.9;
+          mat.roughness = 0.76;
           mat.metalness = 0.0;
+          attachRipeningShader(mat, ripenUniformRef.current);
           attachedMatsRef.current.push(mat);
         }
         mesh.material = mat;
@@ -243,6 +314,7 @@ function RealPalmAndHeroDate({
 
   useEffect(() => {
     return () => {
+      palmMatsRef.current.forEach((m) => m.dispose());
       attachedMatsRef.current.forEach((m) => m.dispose());
       fallingMatsRef.current.forEach((m) => m.dispose());
     };
@@ -343,24 +415,57 @@ function RealPalmAndHeroDate({
         (Math.cos(t * 0.44) * 0.014 + Math.cos(t * 0.97 + 1.4) * 0.007) *
         gustEnvelope;
 
-      // Keep palm firmly planted in the ground throughout the entire fall!
-      // Only hide cleanly once user has passed #canopy (hp >= 0.995)
-      palmGroupRef.current.position.y = 0;
-      palmGroupRef.current.visible = hp < 0.992;
-    }
-    if (soilGroupRef.current) {
-      soilGroupRef.current.visible = hp < 0.992;
-    }
-
-    // 2. RIPENING TINT ON ATTACHED HERO DATE
-    if (attachedHeroRef.current) {
-      const ripenT = THREE.MathUtils.clamp((hp - 0.22) / 0.34, 0, 1);
-      if (ripenT < 0.5) tmpColor.copy(colKhalal).lerp(colRutab, ripenT / 0.5);
-      else tmpColor.copy(colRutab).lerp(colTamr, (ripenT - 0.5) / 0.5);
-      for (const m of attachedMatsRef.current) {
-        m.color.lerp(tmpColor, 0.14);
+      // Smooth cinematic fade-out of the entire palm tree, bunch, and soil berm
+      // as the hero date descends toward the end of #canopy (zero sudden snap!)
+      const targetPalmOp = 1.0 - THREE.MathUtils.smoothstep(hp, 0.80, 0.985);
+      palmOpacityRef.current = THREE.MathUtils.lerp(
+        palmOpacityRef.current,
+        targetPalmOp,
+        1 - Math.pow(0.0005, dt)
+      );
+      if (hp >= 0.992 && palmOpacityRef.current < 0.01) {
+        palmOpacityRef.current = 0;
+      }
+      const pOp = THREE.MathUtils.clamp(palmOpacityRef.current, 0, 1);
+      const needPalmTrans = pOp < 0.995;
+      if (needPalmTrans !== palmWasTransRef.current) {
+        for (const m of palmMatsRef.current) {
+          m.transparent = needPalmTrans;
+          m.needsUpdate = true;
+        }
+        palmWasTransRef.current = needPalmTrans;
+      }
+      for (const m of palmMatsRef.current) {
+        m.opacity = pOp;
+        m.depthWrite = pOp > 0.35;
       }
 
+      palmGroupRef.current.position.y = 0;
+      palmGroupRef.current.visible = pOp > 0.006;
+    }
+    if (soilGroupRef.current) {
+      const sOp = THREE.MathUtils.clamp(palmOpacityRef.current, 0, 1);
+      soilGroupRef.current.visible = sOp > 0.006;
+      soilGroupRef.current.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          if (mat && typeof mat.opacity === "number") {
+            mat.opacity = sOp;
+            mat.depthWrite = sOp > 0.35;
+          }
+        }
+      });
+    }
+
+    // 2. RIPENING PROGRESS: ENTIRE BUNCH (1,414 siblings + attached hero date) ripens smoothly
+    //    as you scroll closer: unripe Kimri green (hp=0.04) -> golden Khalal -> honey Rutab -> Tamr mahogany (hp=0.54)!
+    const targetRipen = THREE.MathUtils.smoothstep(hp, 0.06, 0.54);
+    ripenUniformRef.current.value = THREE.MathUtils.lerp(
+      ripenUniformRef.current.value,
+      targetRipen,
+      1 - Math.pow(0.002, dt)
+    );
+    if (attachedHeroRef.current) {
       attachedHeroRef.current.position.copy(HERO_SLOT);
       attachedHeroRef.current.rotation.set(0.14, -0.35 + Math.sin(t * 0.65) * 0.05, 0.08);
       attachedHeroRef.current.scale.setScalar(SIBLING_HERO_SCALE);
@@ -511,7 +616,7 @@ function RealPalmAndHeroDate({
             Math.pow(dropU, 1.15)
           );
           const fadeIn = isPortrait ? THREE.MathUtils.smoothstep(iftarP, 0.02, 0.18) : 1.0;
-          const fadeOut = 1.0 - THREE.MathUtils.smoothstep(iftarP, 0.62, 0.96);
+          const fadeOut = 1.0 - THREE.MathUtils.smoothstep(iftarP, 0.74, 0.98);
           const combinedOpacity = fadeIn * fadeOut;
 
           setFallingOpacity(combinedOpacity);
@@ -593,7 +698,10 @@ function RealPalmAndHeroDate({
       {/* ONE living palm tree group (trunk + fronds + 1,414 realistic Medjool siblings + ripening hero!) */}
       <group ref={palmGroupRef}>
         <primitive object={palmScene} />
-        <RealKadiInstancedBunch />
+        <RealKadiInstancedBunch
+          palmOpacityRef={palmOpacityRef}
+          ripenUniformRef={ripenUniformRef}
+        />
         <group ref={attachedHeroRef} position={HERO_SLOT} scale={SIBLING_HERO_SCALE}>
           <primitive object={attachedDateScene} />
         </group>

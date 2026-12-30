@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback } from "react";
 import { Flame, Droplet, MapPin, LocateFixed, Clock } from "lucide-react";
 import type { Locale } from "@/components/SiteHeader";
 import type { SavedIftarLocation } from "@/components/IftarLocationPrompt";
-import { toBnDigits } from "@/lib/i18nBn";
 
 const IFTAR_SOFRA_IMAGE =
   "https://res.cloudinary.com/wwf3m9ze/image/upload/v1798642860/muslim-corner/editorial/iftar-sofra.jpg";
@@ -188,9 +187,9 @@ export function IftarSofraChapter({ locale, locationOverride }: IftarSofraChapte
   const sunsetWash = Math.max(0, (0.65 - dusk) * 0.28);
 
   const timeUnits = [
-    { value: isBn ? toBnDigits(hours) : hours, label: isBn ? "ঘণ্টা" : "Hours" },
-    { value: isBn ? toBnDigits(mins) : mins, label: isBn ? "মিনিট" : "Minutes" },
-    { value: isBn ? toBnDigits(secs) : secs, label: isBn ? "সেকেন্ড" : "Seconds" },
+    { value: hours, label: isBn ? "ঘণ্টা" : "Hours" },
+    { value: mins, label: isBn ? "মিনিট" : "Minutes" },
+    { value: secs, label: isBn ? "সেকেন্ড" : "Seconds" },
   ];
 
   return (
@@ -342,7 +341,7 @@ export function IftarSofraChapter({ locale, locationOverride }: IftarSofraChapte
               </div>
               <div className={`font-ui text-sm text-[#CDB99C] ${isBn ? "font-bn" : ""}`}>
                 {isBn
-                  ? `মাগরিব: ${toBnDigits(targetFormatted)} · আল্লাহ আমাদের রোজা কবুল করুন`
+                  ? `মাগরিব: ${targetFormatted} · আল্লাহ আমাদের রোজা কবুল করুন`
                   : `Maghrib at ${targetFormatted} · May your fast be accepted`}
               </div>
             </div>
@@ -385,11 +384,7 @@ export function IftarSofraChapter({ locale, locationOverride }: IftarSofraChapte
                       <div key={unit.label} className="flex items-start gap-3 sm:gap-6 md:gap-8">
                         <div className="flex flex-col items-center gap-2 sm:gap-2.5 min-w-[3.2rem] sm:min-w-[5.8rem] md:min-w-[6.8rem]">
                           <span
-                            className={`font-medium leading-[0.95] text-[#EFE3CE] tabular-nums tracking-tight ${
-                              isBn
-                                ? "font-bn text-[clamp(2.85rem,11vw,5.4rem)]"
-                                : "font-serif text-[clamp(3.15rem,11.5vw,6.25rem)]"
-                            }`}
+                            className="font-serif font-medium leading-[0.95] text-[#EFE3CE] tabular-nums tracking-tight text-[clamp(3.15rem,11.5vw,6.25rem)]"
                             style={{ textShadow: "0 10px 36px rgba(220,155,72,0.20)" }}
                           >
                             {unit.value}
@@ -427,12 +422,8 @@ export function IftarSofraChapter({ locale, locationOverride }: IftarSofraChapte
                     >
                       {isBn ? "মাগরিব / ইফতার" : "Maghrib / Iftar"}
                     </div>
-                    <div
-                      className={`text-2xl sm:text-3xl font-semibold text-[#DC9B48] tabular-nums leading-tight ${
-                        isBn ? "font-bn" : "font-serif"
-                      }`}
-                    >
-                      {isBn ? toBnDigits(targetFormatted) : targetFormatted}
+                    <div className="font-serif text-2xl sm:text-3xl font-semibold text-[#DC9B48] tabular-nums leading-tight">
+                      {targetFormatted}
                     </div>
                   </div>
                 )}
@@ -446,7 +437,7 @@ export function IftarSofraChapter({ locale, locationOverride }: IftarSofraChapte
                     <div className="font-medium text-[#EFE3CE]/90">{timing.hijriLabel}</div>
                     <div>
                       {isBn
-                        ? `সাহরি / ফজর: ${toBnDigits(timing.todayFajrFormatted)}`
+                        ? `সাহরি / ফজর: ${timing.todayFajrFormatted}`
                         : `Fajr · ${timing.todayFajrFormatted}`}
                     </div>
                   </div>

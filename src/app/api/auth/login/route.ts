@@ -5,7 +5,57 @@ import { createSupabaseServerClient, getSupabaseEnv } from "@/lib/supabase/serve
 const LoginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
+  recaptchaToken: z.string().optional(),
 });
+
+async function verifyRecaptcha(token: string, req: Request): Promise<{ ok: boolean; status?: number; error?: string }> {
+  const secret = process.env.RECAPTCHA_SECRET_KEY?.trim();
+  if (!secret) {
+    return { ok: true };
+  }
+  if (!token) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Please complete the \"I'm not a robot\" verification.",
+    };
+  }
+  try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip")?.trim() ||
+      "";
+    const body = new URLSearchParams({ secret, response: token });
+    if (ip) body.set("remoteip", ip);
+
+    const verifyRes = await fetch("https://www.google.com/recaptcha/api/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      cache: "no-store",
+    });
+    const verifyJson = (await verifyRes.json()) as {
+      success?: boolean;
+      "error-codes"?: string[];
+    };
+    if (!verifyJson.success) {
+      console.warn("reCAPTCHA rejected:", verifyJson["error-codes"] ?? []);
+      return {
+        ok: false,
+        status: 403,
+        error: "reCAPTCHA verification failed. Please tick the box again.",
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error("reCAPTCHA network error:", err);
+    return {
+      ok: false,
+      status: 502,
+      error: "Unable to verify reCAPTCHA right now. Please retry.",
+    };
+  }
+}
 
 export async function POST(req: Request) {
   if (!getSupabaseEnv().configured) {
@@ -21,6 +71,17 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { success: false, error: "Please enter a valid email and password." },
         { status: 400 }
+      );
+    }
+
+    const captchaCheck = await verifyRecaptcha(
+      parsed.data.recaptchaToken?.trim() || "",
+      req
+    );
+    if (!captchaCheck.ok) {
+      return NextResponse.json(
+        { success: false, error: captchaCheck.error },
+        { status: captchaCheck.status || 403 }
       );
     }
 

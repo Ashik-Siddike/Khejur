@@ -38,9 +38,9 @@ const CinematicOasisCanvas = dynamic(
 );
 
 function getStageLabel(hp: number, locale: Locale): string {
-  if (hp < 0.24) return locale === "en" ? "Approaching the palm" : "খেজুর গাছের কাছে যাচ্ছি";
-  if (hp < 0.44) return locale === "en" ? "Focusing on the golden bunch" : "খেজুরের কাদির দিকে ফোকাস";
-  if (hp < 0.56) return locale === "en" ? "Ripening among its siblings" : "অন্যান্য খেজুরের সাথে পাকছে";
+  if (hp < 0.24) return locale === "en" ? "Approaching the unripe bunch" : "কাঁচা খেজুরের কাদির কাছে যাচ্ছি";
+  if (hp < 0.44) return locale === "en" ? "Turning sun-gold on the bunch" : "খেজুরগুলো সোনালি হচ্ছে";
+  if (hp < 0.56) return locale === "en" ? "Ripening to sweet Tamr" : "পেকে মিষ্টি তামর হচ্ছে";
   if (hp < 0.94) return locale === "en" ? "Falling gently past the trunk" : "গাছ বেয়ে ধীরে নিচে ঝরে পড়ছে";
   return locale === "en" ? "Arriving at full size" : "পূর্ণ আকারে পৌঁছে গেছে";
 }
@@ -148,15 +148,6 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
 
       const iftar = document.getElementById("iftar");
       const bowl = document.getElementById("iftar-date-bowl");
-      if (iftar) {
-        const rect = iftar.getBoundingClientRect();
-        const enterY = vh * 0.88;
-        const landY = vh * 0.2;
-        const ip = Math.max(0, Math.min(1, (enterY - rect.top) / Math.max(1, enterY - landY)));
-        iftarProgressRef.current = ip;
-        iftarActiveRef.current = rect.top < vh * 0.9 && rect.bottom > vh * 0.08;
-        iftarPastRef.current = rect.bottom <= vh * 0.08;
-      }
       if (bowl) {
         const b = bowl.getBoundingClientRect();
         const vw = Math.max(1, window.innerWidth);
@@ -164,6 +155,25 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
         const cy = b.top + b.height * 0.5;
         iftarBowlNdcRef.current.x = (cx - vw * 0.5) / (vw * 0.5);
         iftarBowlNdcRef.current.y = -((cy - vh * 0.5) / (vh * 0.5));
+
+        // Drive landing directly from the bowl's OWN viewport position so tall timer/layout changes never hide the date early!
+        const bowlEnterY = vh * 1.12;
+        const bowlLandY = vh * 0.5;
+        const ip = Math.max(
+          0,
+          Math.min(1, (bowlEnterY - cy) / Math.max(1, bowlEnterY - bowlLandY))
+        );
+        iftarProgressRef.current = ip;
+        iftarPastRef.current = cy < vh * 0.14;
+        iftarActiveRef.current = cy <= bowlEnterY && cy >= vh * 0.14;
+      } else if (iftar) {
+        const rect = iftar.getBoundingClientRect();
+        const enterY = vh * 0.88;
+        const landY = vh * 0.2;
+        const ip = Math.max(0, Math.min(1, (enterY - rect.top) / Math.max(1, enterY - landY)));
+        iftarProgressRef.current = ip;
+        iftarActiveRef.current = rect.top < vh * 0.9 && rect.bottom > vh * 0.08;
+        iftarPastRef.current = rect.bottom <= vh * 0.08;
       }
     };
 

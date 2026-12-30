@@ -37,6 +37,9 @@ import type {
 } from "@/lib/types";
 import { DEFAULT_STORE_SETTINGS } from "@/lib/types";
 import { buildAdminReplyWhatsAppUrl, openWhatsAppUrl } from "@/lib/whatsapp";
+import { RecaptchaBox } from "@/components/admin/RecaptchaBox";
+
+const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || "";
 
 type TabId =
   | "overview"
@@ -111,6 +114,8 @@ export function AdminDashboard() {
   // Login state
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [recaptchaToken, setRecaptchaToken] = useState("");
+  const [recaptchaReset, setRecaptchaReset] = useState(0);
   const [loginError, setLoginError] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
@@ -214,24 +219,33 @@ export function AdminDashboard() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoggingIn(true);
     setLoginError("");
+    if (RECAPTCHA_SITE_KEY && !recaptchaToken) {
+      setLoginError('Please complete the "I\'m not a robot" check.');
+      return;
+    }
+    setLoggingIn(true);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, recaptchaToken }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
         setLoginError(data.error || "Sign-in failed.");
+        setRecaptchaToken("");
+        setRecaptchaReset((n) => n + 1);
         return;
       }
       setAdminUser(data.admin);
       setPassword("");
+      setRecaptchaToken("");
       loadAll();
     } catch {
       setLoginError("Unable to reach authentication service.");
+      setRecaptchaToken("");
+      setRecaptchaReset((n) => n + 1);
     } finally {
       setLoggingIn(false);
     }
@@ -640,6 +654,12 @@ export function AdminDashboard() {
                 className="w-full px-4 py-3 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 focus:outline-none focus:border-[#7C4227]"
               />
             </label>
+
+            <RecaptchaBox
+              siteKey={RECAPTCHA_SITE_KEY}
+              resetKey={recaptchaReset}
+              onChange={setRecaptchaToken}
+            />
 
             {loginError && (
               <div className="p-3 rounded-xl bg-[#7C4227]/12 border border-[#7C4227]/35 text-xs text-[#5B2714]">
