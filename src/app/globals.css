@@ -1,0 +1,248 @@
+@import "tailwindcss";
+
+:root {
+  /* Dawn Limestone → Evening Espresso Date Palette (ZERO pure black or pure white) */
+  --surface-dawn: #EDE3D0;
+  --surface-linen: #EAE0CE;
+  --surface-sandstone: #DFCEB4;
+  --surface-sandstone-deep: #D2BC9C;
+  --surface-ochre: #C79361;
+  --surface-terracotta: #B56E42;
+  --surface-clay-deep: #7C4227;
+  --surface-walnut: #4A3224;
+  --surface-mahogany: #2D1C14;
+  --surface-twilight: #291B14;
+
+  --accent-oasis: #3C4A33;
+  --accent-frond: #61704E;
+  --accent-amber: #C87B2D;
+  --accent-lantern: #DC9B48;
+  --accent-brass: #B88B4A;
+
+  --ink-primary: #2D1C14;
+  --ink-secondary: #583F2F;
+  --ink-on-dark: #EFE3CE;
+  --ink-muted-dark: #CDB99C;
+
+  /* Active atmosphere surface variables (Dawn default) */
+  --page-bg: var(--surface-dawn);
+  --page-ink: var(--ink-primary);
+  --page-ink-muted: var(--ink-secondary);
+  --panel-bg: rgba(234, 224, 206, 0.88);
+  --hairline: rgba(184, 139, 74, 0.42);
+}
+
+[data-atmosphere="maghrib"] {
+  --page-bg: #291B14;
+  --page-ink: #EFE3CE;
+  --page-ink-muted: #CDB99C;
+  --panel-bg: rgba(45, 28, 20, 0.9);
+  --hairline: rgba(220, 155, 72, 0.36);
+}
+
+html {
+  background-color: var(--page-bg);
+  color: var(--page-ink);
+  scroll-behavior: auto;
+  overflow-x: clip;
+}
+
+body {
+  background-color: var(--page-bg);
+  color: var(--page-ink);
+  font-family: var(--font-serif), Georgia, serif;
+  font-size: 16px;
+  line-height: 1.62;
+  overflow-x: clip;
+  transition: background-color 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Browser surfaces themed strictly from the Arabian palette */
+::selection {
+  background-color: #B88B4A;
+  color: #291B14;
+}
+
+* {
+  caret-color: #C87B2D;
+}
+
+a, button, summary, input[type="range"] {
+  cursor: pointer;
+}
+
+a {
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+}
+
+:focus-visible {
+  outline: 2px solid #B88B4A;
+  outline-offset: 3px;
+}
+
+/* Warm parchment scrollbar */
+::-webkit-scrollbar {
+  width: 9px;
+}
+::-webkit-scrollbar-track {
+  background: #DFCEB4;
+}
+::-webkit-scrollbar-thumb {
+  background: #8B6441;
+  border-radius: 999px;
+  border: 2px solid #DFCEB4;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #5E3D24;
+}
+
+[data-atmosphere="maghrib"] ::-webkit-scrollbar-track {
+  background: #291B14;
+}
+[data-atmosphere="maghrib"] ::-webkit-scrollbar-thumb {
+  background: #8E6939;
+  border-color: #291B14;
+}
+
+/* Typography helpers */
+.font-display {
+  font-family: var(--font-display), var(--font-serif), serif;
+  font-weight: 400;
+  line-height: 1.06;
+  letter-spacing: -0.01em;
+}
+
+.font-arabic {
+  font-family: var(--font-arabic), serif;
+  line-height: 1.3;
+}
+
+.font-ui {
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.font-bn {
+  font-family: var(--font-bangla), var(--font-sans), sans-serif;
+}
+
+h1, h2, h3, h4, blockquote, figcaption {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Subtle organic cotton-rag / adobe plaster grain overlays */
+.surface-grain {
+  position: relative;
+}
+.surface-grain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.042;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: multiply;
+  z-index: 0;
+}
+
+.surface-grain-dark::before {
+  opacity: 0.06;
+  mix-blend-mode: soft-light;
+}
+
+/* Translucent carved Mashrabiya geometric lattice shadow texture */
+.mashrabiya-lattice {
+  background-image:
+    radial-gradient(circle at 50% 50%, transparent 32%, rgba(184, 139, 74, 0.085) 33%, rgba(184, 139, 74, 0.085) 37%, transparent 38%),
+    linear-gradient(45deg, rgba(184, 139, 74, 0.07) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(184, 139, 74, 0.07) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(184, 139, 74, 0.07) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(184, 139, 74, 0.07) 75%);
+  background-size: 44px 44px, 44px 44px, 44px 44px, 44px 44px, 44px 44px;
+  background-position: 0 0, 0 0, 0 22px, 22px -22px, -22px 0;
+}
+
+/* Traditional woven Sadu geometric section seal */
+.sadu-trim {
+  height: 10px;
+  width: 100%;
+  background: repeating-linear-gradient(
+    90deg,
+    #2D1C14 0 18px,
+    #B56E42 18px 34px,
+    #EDE3D0 34px 40px,
+    #B88B4A 40px 58px,
+    #3C4A33 58px 76px,
+    #EDE3D0 76px 82px
+  );
+  opacity: 0.92;
+}
+
+/* Tactile brass hairline rule */
+.brass-rule {
+  border-color: rgba(184, 139, 74, 0.42);
+}
+
+/* Custom range sliders matching hammered brass & parchment */
+input[type="range"].oasis-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(91, 67, 51, 0.3);
+  outline: none;
+}
+
+input[type="range"].oasis-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #B88B4A;
+  border: 2.5px solid #EDE3D0;
+  box-shadow: 0 3px 10px rgba(45, 28, 20, 0.28);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].oasis-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+input[type="range"].oasis-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #B88B4A;
+  border: 2.5px solid #EDE3D0;
+  box-shadow: 0 3px 10px rgba(45, 28, 20, 0.28);
+}
+
+[data-atmosphere="maghrib"] input[type="range"].oasis-slider {
+  background: rgba(239, 227, 206, 0.26);
+}
+[data-atmosphere="maghrib"] input[type="range"].oasis-slider::-webkit-slider-thumb {
+  border-color: #291B14;
+  background: #DC9B48;
+}
+
+/* Soft natural atmospheric shadow for floating objects */
+.soft-oasis-shadow {
+  box-shadow: 0 22px 54px -18px rgba(45, 28, 20, 0.28), 0 6px 18px -6px rgba(45, 28, 20, 0.14);
+}
+
+/* Smooth reduced-motion guard */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
