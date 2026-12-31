@@ -7,6 +7,7 @@ import * as THREE from "three";
 import kadiData from "@/lib/kadiPositions.json";
 import { WebGLGuard } from "./WebGLGuard";
 import { OasisSoilGround } from "./OasisSoilGround";
+import type { ChapterAnchorsRef } from "@/components/MuslimCornerExperience";
 
 const DRACO_PATH = "/draco/";
 
@@ -21,9 +22,7 @@ const FINAL_TRAVEL_SCALE = 0.34; // full hero size after reaching the foot of th
 interface CinematicOasisWorldProps {
   heroProgressRef: React.MutableRefObject<number>;
   pageProgressRef: React.MutableRefObject<number>;
-  ripeningVisibleRef: React.MutableRefObject<boolean>;
-  anatomyVisibleRef: React.MutableRefObject<boolean>;
-  oasisVisibleRef: React.MutableRefObject<boolean>;
+  anchorsRef: React.MutableRefObject<ChapterAnchorsRef>;
   iftarProgressRef: React.MutableRefObject<number>;
   iftarActiveRef: React.MutableRefObject<boolean>;
   iftarPastRef: React.MutableRefObject<boolean>;
@@ -46,6 +45,33 @@ function PollenAtmosphere({ isDark }: { isDark: boolean }) {
     return arr;
   }, []);
 
+  // Soft radial circle texture so close-range pollen motes NEVER render as hard squares
+  const spriteTex = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const r = size * 0.5;
+    const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
+    grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+    grad.addColorStop(0.35, "rgba(255, 255, 255, 0.72)");
+    grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      spriteTex?.dispose();
+    };
+  }, [spriteTex]);
+
   useFrame((state) => {
     if (!ref.current) return;
     ref.current.rotation.y = state.clock.elapsedTime * 0.015;
@@ -57,11 +83,13 @@ function PollenAtmosphere({ isDark }: { isDark: boolean }) {
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
       <pointsMaterial
-        size={0.05}
+        size={0.065}
+        map={spriteTex ?? undefined}
         color={isDark ? "#E5AE58" : "#C9964B"}
         transparent
-        opacity={isDark ? 0.42 : 0.28}
+        opacity={isDark ? 0.36 : 0.22}
         depthWrite={false}
+        sizeAttenuation
       />
     </points>
   );
@@ -207,10 +235,7 @@ function RealKadiInstancedBunch({
 
 function RealPalmAndHeroDate({
   heroProgressRef,
-  pageProgressRef,
-  ripeningVisibleRef,
-  anatomyVisibleRef,
-  oasisVisibleRef,
+  anchorsRef,
   iftarProgressRef,
   iftarActiveRef,
   iftarPastRef,
@@ -340,22 +365,23 @@ function RealPalmAndHeroDate({
    *   0.94 - 1.00 : Seamless handoff into #ripening traveling mode!
    */
   // Desktop camera keyframes (palm + rooted oasis soil framed right, copy left)
+  // camClose frames HERO_SLOT (0.795, 4.6806, 1.4326) squarely inside the right half (~70% X) even at peak wind sway!
   const camDistPos = useMemo(() => new THREE.Vector3(-2.45, 4.05, 14.65), []);
   const camDistLook = useMemo(() => new THREE.Vector3(-1.45, 3.55, 0.2), []);
-  const camMidPos = useMemo(() => new THREE.Vector3(-0.85, 4.75, 4.3), []);
-  const camMidLook = useMemo(() => new THREE.Vector3(-0.42, 4.62, 1.15), []);
-  const camClosePos = useMemo(() => new THREE.Vector3(0.1, 4.66, 2.02), []);
-  const camCloseLook = useMemo(() => new THREE.Vector3(0.18, 4.64, 1.43), []);
+  const camMidPos = useMemo(() => new THREE.Vector3(-0.52, 4.78, 4.95), []);
+  const camMidLook = useMemo(() => new THREE.Vector3(0.12, 4.60, 1.25), []);
+  const camClosePos = useMemo(() => new THREE.Vector3(0.25, 4.72, 3.05), []);
+  const camCloseLook = useMemo(() => new THREE.Vector3(0.42, 4.64, 1.43), []);
   const camBasePos = useMemo(() => new THREE.Vector3(-0.2, 0.85, 6.4), []);
-  const camBaseLook = useMemo(() => new THREE.Vector3(-0.65, 0.72, 1.1), []);
+  const camBaseLook = useMemo(() => new THREE.Vector3(-0.05, 0.70, 1.15), []);
 
   // Portrait / Mobile camera keyframes (full majestic palm centered in UPPER half, copy in bottom half!)
   const mobDistPos = useMemo(() => new THREE.Vector3(0.15, 2.75, 19.6), []);
   const mobDistLook = useMemo(() => new THREE.Vector3(0.1, 2.35, 0.0), []);
   const mobMidPos = useMemo(() => new THREE.Vector3(0.42, 4.35, 6.6), []);
   const mobMidLook = useMemo(() => new THREE.Vector3(0.62, 4.15, 1.35), []);
-  const mobClosePos = useMemo(() => new THREE.Vector3(0.68, 4.55, 2.85), []);
-  const mobCloseLook = useMemo(() => new THREE.Vector3(0.76, 4.42, 1.43), []);
+  const mobClosePos = useMemo(() => new THREE.Vector3(0.74, 4.62, 3.8), []);
+  const mobCloseLook = useMemo(() => new THREE.Vector3(0.79, 4.40, 1.43), []);
   const mobBasePos = useMemo(() => new THREE.Vector3(0.15, 1.15, 8.8), []);
   const mobBaseLook = useMemo(() => new THREE.Vector3(0.15, 0.65, 1.35), []);
 
@@ -370,13 +396,11 @@ function RealPalmAndHeroDate({
     const smooth = 1 - Math.pow(0.004, dt);
 
     const hp = THREE.MathUtils.clamp(heroProgressRef.current, 0, 1);
-    const pp = THREE.MathUtils.clamp(pageProgressRef.current, 0, 1);
-    const inRipening = ripeningVisibleRef.current;
-    const inAnatomy = anatomyVisibleRef.current;
-    const inOasis = oasisVisibleRef.current;
+    const anchors = anchorsRef.current;
     const iftarP = THREE.MathUtils.clamp(iftarProgressRef.current, 0, 1);
     const inIftar = iftarActiveRef.current;
     const pastIftar = iftarPastRef.current;
+    const vh = Math.max(1, size.height);
 
     // Responsive portrait detection directly from WebGL canvas aspect (works on resize/rotation instantaneously!)
     const aspect = Math.max(0.4, size.width / Math.max(1, size.height));
@@ -497,20 +521,24 @@ function RealPalmAndHeroDate({
       } else if (hp < 0.56) {
         const u = THREE.MathUtils.smoothstep(hp, 0.44, 0.56);
         tmpCamPos.copy(cPos);
-        tmpCamPos.z -= u * 0.1;
+        tmpCamPos.z -= u * 0.14;
         tmpCamLook.copy(cLook);
       } else if (hp < 0.94) {
         const f = THREE.MathUtils.clamp((hp - 0.56) / 0.38, 0, 1);
         const fallY = Math.pow(f, 1.32);
         const startPos = detachAnchorRef.current;
 
-        // Keep date dead-center safe inside portrait phone frustum!
+        // Drop straight down out of the hanging bunch — always keeping Z well behind camera lens!
         const endDateX = isPortrait ? 0.18 : 0.92;
-        const arcSway = isPortrait ? Math.sin(f * Math.PI) * 0.05 : -Math.sin(f * Math.PI) * 0.18;
+        const arcSway = isPortrait ? Math.sin(f * Math.PI) * 0.05 : -Math.sin(f * Math.PI) * 0.12;
         const curDateX =
           THREE.MathUtils.lerp(startPos.x, endDateX, THREE.MathUtils.smoothstep(f, 0, 1)) + arcSway;
         const curDateY = THREE.MathUtils.lerp(startPos.y, isPortrait ? 1.15 : 0.72, fallY);
-        const curDateZ = THREE.MathUtils.lerp(startPos.z, isPortrait ? 2.15 : 2.35, THREE.MathUtils.smoothstep(f, 0, 1));
+        const curDateZ = THREE.MathUtils.lerp(
+          startPos.z,
+          isPortrait ? 2.15 : 1.95,
+          THREE.MathUtils.smoothstep(f, 0, 1)
+        );
 
         const growEase = Math.pow(f, 1.12);
         const curScale = THREE.MathUtils.lerp(SIBLING_HERO_SCALE, activeTravelScale, growEase);
@@ -527,24 +555,32 @@ function RealPalmAndHeroDate({
         }
 
         tmpCamPos.lerpVectors(cPos, bPos, THREE.MathUtils.smoothstep(f, 0.0, 0.95));
-        tmpCamPos.y = THREE.MathUtils.lerp(cPos.y, curDateY + (isPortrait ? 0.15 : 0.15), THREE.MathUtils.smoothstep(f, 0.0, 0.85));
+        tmpCamPos.y = THREE.MathUtils.lerp(
+          cPos.y,
+          curDateY + 0.15,
+          THREE.MathUtils.smoothstep(f, 0.0, 0.85)
+        );
         tmpCamLook.set(
           isPortrait
             ? THREE.MathUtils.lerp(cLook.x, curDateX, THREE.MathUtils.smoothstep(f, 0.0, 0.6))
-            : THREE.MathUtils.lerp(cLook.x, -0.35, THREE.MathUtils.smoothstep(f, 0.0, 0.95)),
+            : THREE.MathUtils.lerp(cLook.x, bLook.x, THREE.MathUtils.smoothstep(f, 0.0, 0.95)),
           curDateY - (isPortrait ? 0.35 : 0.02),
-          THREE.MathUtils.lerp(cLook.z, curDateZ - (isPortrait ? 0.2 : 0.8), THREE.MathUtils.smoothstep(f, 0.0, 0.95))
+          THREE.MathUtils.lerp(
+            cLook.z,
+            curDateZ - (isPortrait ? 0.2 : 0.8),
+            THREE.MathUtils.smoothstep(f, 0.0, 0.95)
+          )
         );
       } else {
         const h = THREE.MathUtils.smoothstep(hp, 0.94, 0.99);
-        const handoffX = isPortrait ? 0.0 : 1.9;
-        const handoffY = isPortrait ? 0.52 : 0.85;
+        const handoffX = isPortrait ? 0.0 : Math.min(1.42, travelHalfW * 0.42);
+        const handoffY = isPortrait ? 0.52 : travelHalfH * 0.12;
         if (fallingDateRef.current) {
           fallingDateRef.current.visible = true;
           fallingDateRef.current.position.set(
             THREE.MathUtils.lerp(isPortrait ? 0.18 : 0.92, handoffX, h),
             THREE.MathUtils.lerp(isPortrait ? 1.15 : 0.72, handoffY, h),
-            THREE.MathUtils.lerp(isPortrait ? 2.15 : 2.35, 0.1, h)
+            THREE.MathUtils.lerp(isPortrait ? 2.15 : 1.95, 0.1, h)
           );
           fallingDateRef.current.scale.setScalar(activeTravelScale);
           fallingDateRef.current.rotation.set(
@@ -633,33 +669,120 @@ function RealPalmAndHeroDate({
           fallingDateRef.current.scale.setScalar(
             THREE.MathUtils.lerp(fallingDateRef.current.scale.x, targetScale, smooth * 1.15)
           );
-        } else {
+        } else if (isPortrait) {
+          // On portrait phones, keep mid-page dense chapters clean; reappear cleanly right above #iftar-date-bowl
           wasInIftarRef.current = false;
-          setFallingOpacity(isPortrait ? 0 : 1);
-          const travelT = THREE.MathUtils.clamp((pp - 0.22) / 0.78, 0, 1);
-          // Keep dense photographic & text-atlas sections unobstructed on desktop AND mobile
-          const hideTravelingDate = isPortrait || inAnatomy || inRipening || inOasis;
-          // Clamp horizontal sway inside viewport frustum so desktop/tablets NEVER clip the date off-screen!
-          const maxAmpX = Math.min(2.02, Math.max(0.28, travelHalfW * 0.76));
-          const maxAmpY = Math.min(0.85, travelHalfH * 0.52);
-          const xWave = Math.sin(travelT * Math.PI * 4.8 + 0.6) * maxAmpX;
-          const yWave = Math.cos(travelT * Math.PI * 3.6) * maxAmpY;
-          const targetScale = hideTravelingDate ? 0.001 : activeTravelScale;
+          setFallingOpacity(0);
+          fallingDateRef.current.visible = false;
+          fallingDateRef.current.scale.setScalar(0.03);
+        } else {
+          // ---- CONTINUOUS ANCHOR-TO-ANCHOR Z-PATH (Desktop) ----
+          // Hero RIGHT -> #ripening video LEFT -> #anatomy 3D glass bowl RIGHT -> #oasis vista RIGHT -> #heritage glide -> #iftar bowl RIGHT
+          wasInIftarRef.current = false;
 
-          fallingDateRef.current.visible = isPortrait
-            ? false
-            : !hideTravelingDate || fallingDateRef.current.scale.x > 0.015;
-          fallingDateRef.current.position.lerp(
-            tmpCamPos.set(xWave, yWave, 0.1),
-            smooth * 0.65
-          );
+          const rip = anchors.ripening;
+          const ana = anchors.anatomy;
+          const oas = anchors.oasis;
+          const her = anchors.heritage;
+
+          const handoffX = Math.min(1.42, travelHalfW * 0.42);
+          const handoffY = travelHalfH * 0.12;
+          const toWorldX = (ndcX: number) => THREE.MathUtils.clamp(ndcX, -0.88, 0.88) * travelHalfW;
+          const toWorldY = (ndcY: number) => THREE.MathUtils.clamp(ndcY, -0.78, 0.78) * travelHalfH;
+
+          const ripX = toWorldX(rip.x);
+          const ripY = toWorldY(rip.y);
+          const anaX = toWorldX(ana.x);
+          const anaY = toWorldY(ana.y);
+          const oasX = toWorldX(oas.x);
+          const oasY = toWorldY(oas.y);
+
+          let destX = handoffX;
+          let destY = handoffY;
+          let destScale = activeTravelScale;
+          let destOpacity = 1.0;
+          let rotExtra = 0;
+
+          if (rip.top > vh * 0.08) {
+            // LEG 1: Hero RIGHT handoff -> #ripening LEFT time-lapse video card (tucks into the fruit!)
+            const u = THREE.MathUtils.clamp((vh * 1.02 - rip.top) / (vh * 0.94), 0, 1);
+            const s = THREE.MathUtils.smoothstep(u, 0, 1);
+            destX = THREE.MathUtils.lerp(handoffX, ripX, s);
+            destY = THREE.MathUtils.lerp(handoffY, ripY, s) + Math.sin(s * Math.PI) * 0.34;
+            destScale = THREE.MathUtils.lerp(activeTravelScale, 0.085, Math.pow(s, 1.15));
+            destOpacity = 1.0 - THREE.MathUtils.smoothstep(u, 0.66, 0.97);
+            rotExtra = s * Math.PI * 1.6;
+          } else if (ana.top > vh * 0.96) {
+            // INSIDE STICKY #ripening: tucked softly inside the video time-lapse
+            destX = ripX;
+            destY = ripY;
+            destScale = 0.08;
+            destOpacity = 0.0;
+          } else if (ana.top > vh * 0.14) {
+            // LEG 2: Emerge from #ripening LEFT video -> soar RIGHT across into #anatomy 3D glass bowl!
+            const u = THREE.MathUtils.clamp((vh * 0.96 - ana.top) / (vh * 0.82), 0, 1);
+            const s = THREE.MathUtils.smoothstep(u, 0, 1);
+            destX = THREE.MathUtils.lerp(ripX, anaX, s);
+            destY = THREE.MathUtils.lerp(ripY, anaY, s) + Math.sin(s * Math.PI) * 0.36;
+            destScale = THREE.MathUtils.lerp(0.09, activeTravelScale, Math.sin(s * Math.PI));
+            destOpacity =
+              THREE.MathUtils.smoothstep(u, 0.0, 0.14) *
+              (1.0 - THREE.MathUtils.smoothstep(u, 0.82, 1.0));
+            rotExtra = Math.PI * 1.6 + s * Math.PI * 2.0;
+          } else if (oas.top > vh * 0.96) {
+            // INSIDE #anatomy: tucked softly inside the RIGHT 3D glass bowl
+            destX = anaX;
+            destY = anaY;
+            destScale = 0.08;
+            destOpacity = 0.0;
+          } else if (oas.top > vh * 0.24) {
+            // LEG 3: Emerge from #anatomy RIGHT bowl -> glide upward into #oasis upper-right open vista
+            const u = THREE.MathUtils.clamp((vh * 0.96 - oas.top) / (vh * 0.72), 0, 1);
+            const s = THREE.MathUtils.smoothstep(u, 0, 1);
+            destX = THREE.MathUtils.lerp(anaX, oasX, s) - Math.sin(s * Math.PI) * 0.28;
+            destY = THREE.MathUtils.lerp(anaY, oasY, s) + Math.sin(s * Math.PI) * 0.24;
+            destScale = THREE.MathUtils.lerp(0.09, activeTravelScale * 0.92, Math.sin(s * Math.PI));
+            destOpacity =
+              THREE.MathUtils.smoothstep(u, 0.0, 0.14) *
+              (1.0 - THREE.MathUtils.smoothstep(u, 0.82, 1.0));
+            rotExtra = Math.PI * 3.6 + s * Math.PI * 1.6;
+          } else if (her.top > vh * 0.94) {
+            // INSIDE #oasis: tucked softly inside the upper-right oasis vista so atlas cards stay crisp
+            destX = oasX;
+            destY = oasY;
+            destScale = 0.08;
+            destOpacity = 0.0;
+          } else {
+            // LEG 4: Emerge into #heritage ("Revelation and Time") and glide calmly down toward #iftar!
+            const herSpan = Math.max(vh * 0.95, her.bottom - her.top + vh * 0.12);
+            const u = THREE.MathUtils.clamp((vh * 0.94 - her.top) / herSpan, 0, 1);
+            const s = THREE.MathUtils.smoothstep(u, 0, 1);
+            const endHerX = Math.min(1.18, travelHalfW * 0.34);
+            const endHerY = travelHalfH * 0.22;
+            destX = THREE.MathUtils.lerp(oasX, endHerX, s) - Math.sin(s * Math.PI * 1.5) * 0.32;
+            destY = THREE.MathUtils.lerp(oasY, endHerY, s) - Math.sin(s * Math.PI) * 0.28;
+            destScale = THREE.MathUtils.lerp(0.14, activeTravelScale * 0.95, Math.min(1, s * 2.2));
+            destOpacity = THREE.MathUtils.smoothstep(u, 0.0, 0.16);
+            rotExtra = Math.PI * 5.2 + s * Math.PI * 1.8;
+          }
+
+          setFallingOpacity(destOpacity);
+          const visibleNow = destOpacity > 0.015;
+          fallingDateRef.current.visible = visibleNow;
+          // Snap straight onto anchor when invisible so re-emergence starts cleanly inside that target (zero smear!)
+          if (destOpacity <= 0.015) {
+            fallingDateRef.current.position.set(destX, destY, 0.1);
+            fallingDateRef.current.scale.setScalar(destScale);
+          } else {
+            fallingDateRef.current.position.lerp(tmpCamPos.set(destX, destY, 0.1), smooth * 1.25);
+            fallingDateRef.current.scale.setScalar(
+              THREE.MathUtils.lerp(fallingDateRef.current.scale.x, destScale, smooth * 1.25)
+            );
+          }
           fallingDateRef.current.rotation.set(
-            0.32 + Math.sin(t * 0.55) * 0.24 + travelT * Math.PI * 2.4,
-            t * 0.38 + travelT * Math.PI * 2.2,
-            0.22 + Math.cos(t * 0.42) * 0.2
-          );
-          fallingDateRef.current.scale.setScalar(
-            THREE.MathUtils.lerp(fallingDateRef.current.scale.x, targetScale, smooth * 0.9)
+            0.3 + Math.sin(t * 0.52) * 0.2 + rotExtra * 0.35,
+            t * 0.36 + rotExtra * 0.5,
+            0.2 + Math.cos(t * 0.44) * 0.18
           );
         }
       }

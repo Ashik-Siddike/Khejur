@@ -180,10 +180,10 @@ export function AnatomyChapter({ atmosphere, locale }: AnatomyChapterProps) {
           </button>
         </div>
 
-        {/* Interactive 3D Stage + Cultivar Switcher */}
+        {/* Interactive 3D Stage (RIGHT on desktop) + Cultivar Switcher (LEFT on desktop) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* 3D Canvas Viewport */}
-          <div className="lg:col-span-7 space-y-4">
+          {/* 3D Canvas Viewport — right side on desktop so the traveling date arcs left->right across sections */}
+          <div className="order-1 lg:order-2 lg:col-span-7 space-y-4">
             <div
               onPointerEnter={() => setIsHovering(true)}
               onPointerLeave={() => {
@@ -199,6 +199,13 @@ export function AnatomyChapter({ atmosphere, locale }: AnatomyChapterProps) {
                   : "radial-gradient(ellipse 68% 62% at 50% 44%, #EFE5D3 0%, #D5C1A1 100%)",
               }}
             >
+              {/* Live DOM landing target centered right over the crystal glass bowl */}
+              <div
+                id="anatomy-date-target"
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-[48%] w-12 h-12 -translate-x-1/2 -translate-y-1/2 z-20"
+              />
+
               <DateShowcaseScene
                 activeId={skinId}
                 atmosphere={atmosphere}
@@ -274,8 +281,8 @@ export function AnatomyChapter({ atmosphere, locale }: AnatomyChapterProps) {
             </div>
           </div>
 
-          {/* Right column: Auto-cycling Cultivar Cards */}
-          <div className="lg:col-span-5 divide-y brass-rule border-t border-b brass-rule">
+          {/* Left column on desktop: Auto-cycling Cultivar Cards */}
+          <div className="order-2 lg:order-1 lg:col-span-5 divide-y brass-rule border-t border-b brass-rule">
             {CUTAWAY_SKINS.map((skin) => {
               const selected = skin.id === skinId;
               const bn = CUTAWAY_SKINS_BN[skin.id];

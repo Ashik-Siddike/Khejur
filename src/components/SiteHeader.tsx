@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Sun, Moon, Volume2, VolumeX, ShoppingBag, Menu, X } from "lucide-react";
+import { Sun, Moon, ShoppingBag, Menu, X } from "lucide-react";
 import { ambientAudio } from "@/lib/ambientAudio";
 
 export type Locale = "en" | "bn";
@@ -35,7 +35,6 @@ export function SiteHeader({
   onOpenBag,
 }: SiteHeaderProps) {
   const [scrolled, setScrolled] = useState(false);
-  const [soundOn, setSoundOn] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -44,11 +43,6 @@ export function SiteHeader({
     onScroll();
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
-
-  const handleSound = () => {
-    const active = ambientAudio.toggle();
-    setSoundOn(active);
-  };
 
   const isDark = atmosphere === "maghrib";
 
@@ -162,39 +156,6 @@ export function SiteHeader({
             }`}
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-
-          {/* Opt-in oasis breeze sound */}
-          <button
-            type="button"
-            onClick={handleSound}
-            aria-label={
-              locale === "bn"
-                ? soundOn
-                  ? "মরূদ্যানের আবহ-শব্দ বন্ধ করুন"
-                  : "মরূদ্যানের আবহ-শব্দ চালু করুন"
-                : soundOn
-                ? "Mute oasis ambience"
-                : "Play oasis ambience"
-            }
-            title={
-              locale === "bn"
-                ? soundOn
-                  ? "শব্দ চালু"
-                  : "শব্দ বন্ধ"
-                : soundOn
-                ? "Sound On"
-                : "Sound Off"
-            }
-            className={`p-2 rounded-full border transition ${
-              soundOn
-                ? "border-[#B88B4A] bg-[#B88B4A] text-[#291B14]"
-                : isDark
-                ? "border-[#B88B4A]/40 text-[#CDB99C] hover:bg-[#3A271D]"
-                : "border-[#8B6441]/40 text-[#583F2F] hover:bg-[#DFCEB4]"
-            }`}
-          >
-            {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
 
           {/* Sample Iftar Box bag */}

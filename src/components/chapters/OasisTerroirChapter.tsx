@@ -66,6 +66,14 @@ export function OasisTerroirChapter({ locale, regions }: OasisTerroirChapterProp
           );
         })}
 
+        {/* Live DOM landing target centered gently in the open oasis vista */}
+        <div
+          id="oasis-date-target"
+          aria-hidden="true"
+          className="pointer-events-none absolute w-12 h-12 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: "72%", top: "30%" }}
+        />
+
         {/* Sunlit upper-left limestone wash for crisp dark headline + rich deep canyon warmth below */}
         <div
           className="absolute inset-0"

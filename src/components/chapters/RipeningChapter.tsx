@@ -228,6 +228,13 @@ export function RipeningChapter({
                   />
                 )}
 
+                {/* Live DOM landing target centered over the time-lapse date */}
+                <div
+                  id="ripening-date-target"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 w-10 h-10 -translate-x-1/2 -translate-y-1/2 z-20"
+                />
+
                 {/* Grounded stage pill inside bottom-left corner */}
                 <div className="absolute bottom-4 left-4 right-4 z-30 flex items-center justify-between gap-2 font-ui text-xs font-semibold tabular-nums">
                   <span

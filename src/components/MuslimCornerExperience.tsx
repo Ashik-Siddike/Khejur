@@ -29,6 +29,21 @@ import type {
   StorefrontPayload,
 } from "@/lib/types";
 
+export interface SectionAnchorState {
+  x: number;
+  y: number;
+  cy: number;
+  top: number;
+  bottom: number;
+}
+
+export interface ChapterAnchorsRef {
+  ripening: SectionAnchorState;
+  anatomy: SectionAnchorState;
+  oasis: SectionAnchorState;
+  heritage: SectionAnchorState;
+}
+
 const CinematicOasisCanvas = dynamic(
   () =>
     import("@/components/three/CinematicOasisCanvas").then(
@@ -65,9 +80,12 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
   // High-frequency scroll refs read directly inside R3F useFrame (60fps, zero React thrash!)
   const heroProgressRef = useRef(0);
   const pageProgressRef = useRef(0);
-  const ripeningVisibleRef = useRef(false);
-  const anatomyVisibleRef = useRef(false);
-  const oasisVisibleRef = useRef(false);
+  const anchorsRef = useRef<ChapterAnchorsRef>({
+    ripening: { x: -0.46, y: -0.05, cy: 9999, top: 9999, bottom: 9999 },
+    anatomy: { x: 0.34, y: -0.08, cy: 9999, top: 9999, bottom: 9999 },
+    oasis: { x: 0.44, y: 0.4, cy: 9999, top: 9999, bottom: 9999 },
+    heritage: { x: 0.0, y: 0.0, cy: 9999, top: 9999, bottom: 9999 },
+  });
   const iftarProgressRef = useRef(0);
   const iftarActiveRef = useRef(false);
   const iftarPastRef = useRef(false);
@@ -110,21 +128,49 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
     const updateScroll = () => {
       const canopy = document.getElementById("canopy");
       const ripening = document.getElementById("ripening");
+      const ripeningTarget = document.getElementById("ripening-date-target");
       const anatomy = document.getElementById("anatomy");
+      const anatomyTarget = document.getElementById("anatomy-date-target");
+      const oasis = document.getElementById("oasis");
+      const oasisTarget = document.getElementById("oasis-date-target");
+      const heritage = document.getElementById("heritage");
       const scrollY = window.scrollY;
-      const vh = window.innerHeight;
-      setIsMobileLayout(window.innerWidth < 1024);
+      const vh = Math.max(1, window.innerHeight);
+      const vw = Math.max(1, window.innerWidth);
+      setIsMobileLayout(vw < 1024);
+
+      const writeAnchor = (
+        slot: SectionAnchorState,
+        sectionEl: HTMLElement | null,
+        targetEl: HTMLElement | null
+      ) => {
+        if (!sectionEl) return;
+        const sRect = sectionEl.getBoundingClientRect();
+        slot.top = sRect.top;
+        slot.bottom = sRect.bottom;
+        const tRect = (targetEl ?? sectionEl).getBoundingClientRect();
+        const cx = tRect.left + tRect.width * 0.5;
+        const cy = tRect.top + tRect.height * 0.5;
+        slot.cy = cy;
+        slot.x = (cx - vw * 0.5) / (vw * 0.5);
+        slot.y = -((cy - vh * 0.5) / (vh * 0.5));
+      };
 
       if (canopy) {
         const scrollable = Math.max(1, canopy.offsetHeight - vh);
         const hp = Math.max(0, Math.min(1, scrollY / scrollable));
         heroProgressRef.current = hp;
-        setHeroProgressHud((prev) => (Math.abs(prev - hp) > 0.015 ? hp : prev));
+        // Always flush exact 0/1 boundaries so hero left-mask never gets stuck at 0.985!
+        setHeroProgressHud((prev) =>
+          Math.abs(prev - hp) > 0.012 ||
+          (hp <= 0.001 && prev !== 0) ||
+          (hp >= 0.995 && prev !== 1)
+            ? hp
+            : prev
+        );
       }
 
       if (ripening) {
-        const rect = ripening.getBoundingClientRect();
-        ripeningVisibleRef.current = rect.top < vh * 0.65 && rect.bottom > vh * 0.25;
         const startY = ripening.offsetTop;
         const scrollable = Math.max(1, ripening.offsetHeight - vh);
         const rp = Math.max(0, Math.min(1, (scrollY - startY) / scrollable));
@@ -132,25 +178,18 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
         setRipenDay((prev) => (prev !== mappedDay ? mappedDay : prev));
       }
 
+      writeAnchor(anchorsRef.current.ripening, ripening, ripeningTarget);
+      writeAnchor(anchorsRef.current.anatomy, anatomy, anatomyTarget);
+      writeAnchor(anchorsRef.current.oasis, oasis, oasisTarget);
+      writeAnchor(anchorsRef.current.heritage, heritage, null);
+
       const maxDocScroll = Math.max(1, document.documentElement.scrollHeight - vh);
       pageProgressRef.current = Math.max(0, Math.min(1, scrollY / maxDocScroll));
-
-      if (anatomy) {
-        const rect = anatomy.getBoundingClientRect();
-        anatomyVisibleRef.current = rect.top < vh * 0.72 && rect.bottom > vh * 0.22;
-      }
-
-      const oasis = document.getElementById("oasis");
-      if (oasis) {
-        const rect = oasis.getBoundingClientRect();
-        oasisVisibleRef.current = rect.top < vh * 0.74 && rect.bottom > vh * 0.22;
-      }
 
       const iftar = document.getElementById("iftar");
       const bowl = document.getElementById("iftar-date-bowl");
       if (bowl) {
         const b = bowl.getBoundingClientRect();
-        const vw = Math.max(1, window.innerWidth);
         const cx = b.left + b.width * 0.5;
         const cy = b.top + b.height * 0.5;
         iftarBowlNdcRef.current.x = (cx - vw * 0.5) / (vw * 0.5);
@@ -321,19 +360,17 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
         </div>
       )}
 
-      {/* Keep left-side mask active until palm exits cleanly so wide monitors never overlap hero copy */}
+      {/* Keep left-side mask active only while palm is fading out so traveling date reaches #ripening LEFT video cleanly */}
       <CinematicOasisCanvas
         heroProgressRef={heroProgressRef}
         pageProgressRef={pageProgressRef}
-        ripeningVisibleRef={ripeningVisibleRef}
-        anatomyVisibleRef={anatomyVisibleRef}
-        oasisVisibleRef={oasisVisibleRef}
+        anchorsRef={anchorsRef}
         iftarProgressRef={iftarProgressRef}
         iftarActiveRef={iftarActiveRef}
         iftarPastRef={iftarPastRef}
         iftarBowlNdcRef={iftarBowlNdcRef}
         atmosphere={atmosphere}
-        maskLeftForHero={heroProgressHud < 0.992}
+        maskLeftForHero={heroProgressHud < 0.985}
         isMobileLayout={isMobileLayout}
       />
 
