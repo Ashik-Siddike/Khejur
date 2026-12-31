@@ -74,6 +74,7 @@ export default function CheckoutPage() {
   const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   // Submit & Confirmation
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [confirmed, setConfirmed] = useState<{
@@ -88,7 +89,34 @@ export default function CheckoutPage() {
     fetch("/api/settings")
       .then((r) => r.json())
       .then((d) => {
-        if (d?.settings) setSettings(d.settings);
+        if (d?.settings) {
+          const s = d.settings as StoreSettings;
+          setSettings(s);
+          if (!s.cod_enabled) {
+            if (s.bkash_enabled) setPaymentMethod("BKASH");
+            else if (s.nagad_enabled) setPaymentMethod("NAGAD");
+            else if (s.rocket_enabled) setPaymentMethod("ROCKET");
+          }
+        }
+      })
+      .catch(() => {});
+
+    // Auto-fill saved address & details when a customer is signed in!
+    fetch("/api/customer/profile")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.authenticated && d?.user) {
+          setSignedInEmail(d.user.email || null);
+          const p = d.profile;
+          if (p) {
+            setCustomerName((prev) => prev || p.full_name || "");
+            setCustomerPhone((prev) => prev || p.phone || "");
+            setCustomerEmail((prev) => prev || p.email || d.user.email || "");
+            setAddress((prev) => prev || p.address || "");
+            if (p.district) setDistrict(p.district);
+            setThana((prev) => prev || p.thana || "");
+          }
+        }
       })
       .catch(() => {});
   }, []);
@@ -179,6 +207,7 @@ export default function CheckoutPage() {
           items: items.map((i) => ({
             kind: i.kind,
             id: i.id,
+            variantId: i.variantId,
             qty: i.qty,
             note: i.note,
           })),
@@ -205,10 +234,18 @@ export default function CheckoutPage() {
   };
 
   const handleFallbackWhatsApp = () => {
-    const msg = buildQuickBoxWhatsAppMessage(items, subtotal);
+    const msg = buildQuickBoxWhatsAppMessage(items, subtotal, settings.brand_name);
     const url = buildWhatsAppSendUrl(settings.whatsapp_number, msg);
     openWhatsAppUrl(url);
   };
+
+  const enabledPayments = (["COD", "BKASH", "NAGAD", "ROCKET"] as PaymentMethod[]).filter((m) => {
+    if (m === "COD") return settings.cod_enabled !== false;
+    if (m === "BKASH") return settings.bkash_enabled !== false;
+    if (m === "NAGAD") return settings.nagad_enabled !== false;
+    if (m === "ROCKET") return settings.rocket_enabled !== false;
+    return true;
+  });
 
   const paymentNumber =
     paymentMethod === "BKASH"
@@ -260,8 +297,21 @@ export default function CheckoutPage() {
             </div>
             <div className="flex justify-between gap-4">
               <span className="opacity-75">{isBn ? "পেমেন্ট" : "Payment"}</span>
-              <span className="font-semibold">{order.payment_method}</span>
+              <span className="font-semibold text-right">
+                {order.payment_method}
+                {order.payment_method !== "COD" && order.transaction_id
+                  ? ` · TrxID: ${order.transaction_id}`
+                  : ""}
+              </span>
             </div>
+            {order.payment_status && order.payment_method !== "COD" && (
+              <div className="flex justify-between gap-4 text-xs">
+                <span className="opacity-75">{isBn ? "পেমেন্ট অবস্থা" : "Payment Status"}</span>
+                <span className="font-semibold text-[#C87B2D] capitalize">
+                  {order.payment_status.replace("_", " ")}
+                </span>
+              </div>
+            )}
             <div className="pt-3 border-t border-[#B88B4A]/30 space-y-2">
               {order.items.map((it, idx) => (
                 <div key={idx} className="flex justify-between text-xs">
@@ -300,7 +350,7 @@ export default function CheckoutPage() {
               {isBn ? "অর্ডার ট্র্যাক করুন" : "Track This Order"}
             </Link>
             <Link href="/" className="underline hover:text-[#2D1C14]">
-              {isBn ? "হোমপেজে ফিরে যান" : "Return to Muslim Corner"}
+              {isBn ? "হোমপেজে ফিরে যান" : `Return to ${settings.brand_name}`}
             </Link>
           </div>
         </div>
@@ -367,10 +417,28 @@ export default function CheckoutPage() {
             {/* Checkout Form */}
             <form onSubmit={handlePlaceOrder} className="lg:col-span-7 space-y-6">
               <div className="rounded-3xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-6 sm:p-8 space-y-5">
-                <h2 className={`font-semibold text-2xl flex items-center gap-2 ${isBn ? "font-bn" : "font-serif"}`}>
-                  <Truck className="w-5 h-5 text-[#7C4227]" />
-                  {isBn ? "ডেলিভারির তথ্য" : "Delivery Details"}
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className={`font-semibold text-2xl flex items-center gap-2 ${isBn ? "font-bn" : "font-serif"}`}>
+                    <Truck className="w-5 h-5 text-[#7C4227]" />
+                    {isBn ? "ডেলিভারির তথ্য" : "Delivery Details"}
+                  </h2>
+                  {signedInEmail ? (
+                    <span className={`text-[11px] font-ui font-semibold px-3 py-1 rounded-full bg-[#3C4A33]/12 text-[#2E3927] border border-[#3C4A33]/25 ${isBn ? "font-bn" : ""}`}>
+                      {isBn
+                        ? `সাইন ইন করা আছে · ঠিকানা লোড হয়েছে`
+                        : `Signed in · saved address loaded`}
+                    </span>
+                  ) : (
+                    <Link
+                      href="/account"
+                      className={`text-xs font-ui underline text-[#7C4227] ${isBn ? "font-bn" : ""}`}
+                    >
+                      {isBn
+                        ? "অ্যাকাউন্টে লগইন করে ঠিকানা সেভ রাখুন"
+                        : "Sign in to save address & order history"}
+                    </Link>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 font-ui text-sm">
                   <label className="space-y-1.5 block">
@@ -490,7 +558,7 @@ export default function CheckoutPage() {
                 </h2>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-ui text-xs font-semibold">
-                  {(["COD", "BKASH", "NAGAD", "ROCKET"] as PaymentMethod[]).map((m) => (
+                  {(enabledPayments.length > 0 ? enabledPayments : (["COD"] as PaymentMethod[])).map((m) => (
                     <button
                       key={m}
                       type="button"
@@ -508,16 +576,27 @@ export default function CheckoutPage() {
 
                 {paymentMethod !== "COD" && (
                   <div className="p-4 rounded-2xl border border-[#B88B4A]/40 bg-[#EDE3D0] space-y-3 font-ui text-sm">
-                    <div className={`text-xs text-[#583F2F] ${isBn ? "font-bn" : ""}`}>
+                    <div className={`text-xs text-[#583F2F] space-y-1 ${isBn ? "font-bn" : ""}`}>
                       {paymentNumber ? (
-                        <>
-                          {isBn ? `সেন্ড মানি (${paymentMethod}): ` : `Send Money (${paymentMethod}): `}
+                        <div>
+                          {paymentMethod === "BKASH"
+                            ? isBn
+                              ? `বিকাশ (${settings.bkash_account_type || "Personal"}): `
+                              : `bKash (${settings.bkash_account_type || "Personal"}): `
+                            : isBn
+                            ? `সেন্ড মানি (${paymentMethod}): `
+                            : `Send Money (${paymentMethod}): `}
                           <strong className="text-[#2D1C14] tabular-nums">{paymentNumber}</strong>
-                        </>
+                        </div>
                       ) : isBn ? (
                         <>WhatsApp-এ আমাদের টিমের কাছ থেকে {paymentMethod} নম্বর নিশ্চিত করে নিন অথবা নিচে তথ্য দিন।</>
                       ) : (
                         <>Confirm {paymentMethod} number with our team on WhatsApp or enter your payment details below.</>
+                      )}
+                      {(isBn ? settings.payment_instructions_bn : settings.payment_instructions_en) && (
+                        <div className="opacity-85">
+                          {isBn ? settings.payment_instructions_bn : settings.payment_instructions_en}
+                        </div>
                       )}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

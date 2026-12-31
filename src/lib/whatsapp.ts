@@ -2,7 +2,6 @@ import type { OrderLineItem, OrderRecord } from "@/lib/types";
 
 /**
  * Normalizes Bangladesh & international mobile numbers to WhatsApp `wa/api` digits format.
- * Matches RAIB's tested normalization pattern (`01XXXXXXXXX` -> `8801XXXXXXXXX`).
  */
 export function normalizeWhatsAppPhone(rawPhone?: string): string {
   const fallback = process.env.NEXT_PUBLIC_WHATSAPP_FALLBACK || "+8801700000000";
@@ -21,8 +20,7 @@ export function buildWhatsAppSendUrl(phone: string | undefined, message: string)
 }
 
 /**
- * Redirects user seamlessly to WhatsApp (matching RAIB mobile vs desktop behavior).
- * Also records an anonymous `whatsapp_clicks` metric fire-and-forget.
+ * Redirects user seamlessly to WhatsApp and logs an anonymous `whatsapp_clicks` metric.
  */
 export function openWhatsAppUrl(url: string): void {
   if (typeof window === "undefined") return;
@@ -46,7 +44,11 @@ export function openWhatsAppUrl(url: string): void {
   }
 }
 
-export function buildSavedOrderWhatsAppMessage(order: OrderRecord, siteOrigin?: string): string {
+export function buildSavedOrderWhatsAppMessage(
+  order: OrderRecord,
+  siteOrigin?: string,
+  brandName = "Muslim Corner"
+): string {
   const origin =
     siteOrigin ||
     (typeof window !== "undefined" ? window.location.origin : "http://localhost:3055");
@@ -54,7 +56,7 @@ export function buildSavedOrderWhatsAppMessage(order: OrderRecord, siteOrigin?: 
   const itemsText = (order.items as OrderLineItem[])
     .map(
       (item, idx) =>
-        `${idx + 1}. *${item.name}* (${item.subtitle})\n   Qty: ${item.qty} × ৳${Number(
+        `${idx + 1}. *${item.name}*${item.variant_label ? ` [${item.variant_label}]` : ""} (${item.subtitle})\n   Qty: ${item.qty} × ৳${Number(
           item.unit_price_bdt
         ).toLocaleString()} = ৳${Number(item.line_total_bdt).toLocaleString()}`
     )
@@ -67,11 +69,11 @@ export function buildSavedOrderWhatsAppMessage(order: OrderRecord, siteOrigin?: 
   const paymentNote =
     order.payment_method === "COD"
       ? "Cash on Delivery (COD)"
-      : `${order.payment_method} (TrxID: ${order.transaction_id || "Pending"})`;
+      : `${order.payment_method} (From: ${order.sender_phone || "-"}, TrxID: ${order.transaction_id || "Pending"})`;
 
   const trackUrl = `${origin}/track-order?order=${encodeURIComponent(order.order_number)}`;
 
-  return `*MUSLIM CORNER — NEW ORDER*
+  return `*${brandName.toUpperCase()} — NEW ORDER*
 Order ID: *${order.order_number}*
 
 *Customer:* ${order.customer_name}
@@ -96,7 +98,8 @@ _Please confirm stock & delivery timing. JazakAllah Khair!_`;
 
 export function buildQuickBoxWhatsAppMessage(
   items: Array<{ name: string; subtitle: string; unitPriceBdt: number; qty: number }>,
-  subtotal: number
+  subtotal: number,
+  brandName = "Muslim Corner"
 ): string {
   const lines = items
     .map(
@@ -107,7 +110,7 @@ export function buildQuickBoxWhatsAppMessage(
     )
     .join("\n");
 
-  return `*MUSLIM CORNER — QUICK WHATSAPP ORDER*
+  return `*${brandName.toUpperCase()} — QUICK WHATSAPP ORDER*
 
 ${lines}
 
@@ -117,7 +120,15 @@ _(Delivery charge will be confirmed based on district.)_
 _Please confirm availability & delivery time. JazakAllah Khair!_`;
 }
 
-export function buildAdminReplyWhatsAppUrl(order: OrderRecord): string {
-  const msg = `Assalamu Alaikum ${order.customer_name},\n\nThis is *Muslim Corner* regarding your order *${order.order_number}* (Status: *${order.order_status}*, Total: ৳${Number(order.total_bdt).toLocaleString()}).\n\nJazakAllah Khair for choosing our harvest!`;
+export function buildAdminReplyWhatsAppUrl(order: OrderRecord, brandName = "Muslim Corner"): string {
+  const payText =
+    order.payment_method === "COD"
+      ? "Cash on Delivery"
+      : `${order.payment_method} (${order.payment_status === "paid" ? "Payment Verified" : "Verifying Payment"})`;
+  const courierText =
+    order.courier_name && order.tracking_code
+      ? `\nCourier: ${order.courier_name} · Tracking: *${order.tracking_code}*`
+      : "";
+  const msg = `Assalamu Alaikum ${order.customer_name},\n\nThis is *${brandName}* regarding your order *${order.order_number}* (Status: *${order.order_status}*, Payment: ${payText}, Total: ৳${Number(order.total_bdt).toLocaleString()}).${courierText}\n\nJazakAllah Khair for choosing our harvest!`;
   return buildWhatsAppSendUrl(order.customer_phone, msg);
 }

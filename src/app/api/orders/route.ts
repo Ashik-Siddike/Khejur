@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  createSupabasePublicClient,
+  createSupabaseServerClient,
+  getSupabaseEnv,
   requireMcAdmin,
 } from "@/lib/supabase/server";
 import {
@@ -27,6 +28,7 @@ const CreateOrderSchema = z.object({
       z.object({
         kind: z.enum(["product", "gift"]).default("product"),
         id: z.string().trim().min(1).max(80),
+        variantId: z.string().trim().max(80).optional(),
         qty: z.number().int().min(1).max(50),
         note: z.string().trim().max(200).optional(),
       })
@@ -40,6 +42,11 @@ const UpdateOrderSchema = z.object({
   orderStatus: z
     .enum(["Pending", "Confirmed", "Packed", "Shipped", "Delivered", "Cancelled"])
     .optional(),
+  paymentStatus: z
+    .enum(["unpaid", "pending_verification", "paid", "refunded"])
+    .optional(),
+  courierName: z.string().max(100).optional(),
+  trackingCode: z.string().max(100).optional(),
   adminNotes: z.string().max(1000).optional(),
   estimatedDelivery: z.string().max(80).optional(),
 });
@@ -72,10 +79,9 @@ export async function GET(req: Request) {
   return NextResponse.json({ success: true, orders: data || [] });
 }
 
-// PUBLIC: Create order atomically via hardened Postgres RPC (recomputes ALL prices server-side!)
+// PUBLIC: Create order atomically via hardened Postgres RPC (uses cookie-aware client so signed-in customer JWT stamps user_id!)
 export async function POST(req: Request) {
-  const supabase = createSupabasePublicClient();
-  if (!supabase) {
+  if (!getSupabaseEnv().configured) {
     return NextResponse.json(
       {
         success: false,
@@ -84,6 +90,7 @@ export async function POST(req: Request) {
       { status: 503 }
     );
   }
+  const supabase = await createSupabaseServerClient();
 
   try {
     const parsed = CreateOrderSchema.safeParse(await req.json());
@@ -120,10 +127,9 @@ export async function POST(req: Request) {
       );
     }
 
-    // Read public store WhatsApp number for pre-filled redirect URL
     const { data: settings } = await supabase
       .from("mc_settings")
-      .select("whatsapp_number")
+      .select("whatsapp_number, brand_name")
       .eq("id", 1)
       .maybeSingle();
 
@@ -133,7 +139,11 @@ export async function POST(req: Request) {
       "http://localhost:3055";
 
     const order = data as OrderRecord;
-    const waMessage = buildSavedOrderWhatsAppMessage(order, origin);
+    const waMessage = buildSavedOrderWhatsAppMessage(
+      order,
+      origin,
+      settings?.brand_name || "Muslim Corner"
+    );
     const whatsappUrl = buildWhatsAppSendUrl(settings?.whatsapp_number, waMessage);
 
     return NextResponse.json(
@@ -149,7 +159,7 @@ export async function POST(req: Request) {
   }
 }
 
-// ADMIN ONLY: Update status / notes
+// ADMIN ONLY: Update status, payment verification, courier info & notes
 export async function PUT(req: Request) {
   const admin = await requireMcAdmin();
   if (!admin.authorized || !admin.supabase) {
@@ -167,6 +177,14 @@ export async function PUT(req: Request) {
 
     const updates: Record<string, unknown> = {};
     if (parsed.data.orderStatus) updates.order_status = parsed.data.orderStatus;
+    if (parsed.data.paymentStatus) {
+      updates.payment_status = parsed.data.paymentStatus;
+      if (parsed.data.paymentStatus === "paid") {
+        updates.payment_verified_at = new Date().toISOString();
+      }
+    }
+    if (parsed.data.courierName !== undefined) updates.courier_name = parsed.data.courierName;
+    if (parsed.data.trackingCode !== undefined) updates.tracking_code = parsed.data.trackingCode;
     if (parsed.data.adminNotes !== undefined) updates.admin_notes = parsed.data.adminNotes;
     if (parsed.data.estimatedDelivery !== undefined)
       updates.estimated_delivery = parsed.data.estimatedDelivery;

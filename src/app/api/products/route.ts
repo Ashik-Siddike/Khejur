@@ -4,7 +4,8 @@ import {
   createSupabasePublicClient,
   requireMcAdmin,
 } from "@/lib/supabase/server";
-import { mapDbProduct, getFallbackStorefront } from "@/lib/storefrontData";
+import { mapDbProduct, mapDbVariant, getFallbackStorefront } from "@/lib/storefrontData";
+import type { ProductVariantRecord } from "@/lib/types";
 
 const ProductSchema = z.object({
   id: z
@@ -17,7 +18,11 @@ const ProductSchema = z.object({
   arabic: z.string().trim().max(60).optional().default(""),
   origin: z.string().trim().min(2).max(100),
   regionTag: z.string().trim().min(1).max(60),
-  category: z.enum(["sacred", "royal", "soft", "everyday"]),
+  category: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, "Category must be a valid slug"),
   flavorNotes: z.array(z.string().trim()).optional().default([]),
   texture: z.string().trim().max(120).optional().default(""),
   ripeness: z.enum(["Khalal", "Rutab", "Tamr"]).optional().default("Tamr"),
@@ -30,8 +35,8 @@ const ProductSchema = z.object({
     .default("High"),
   sweetness: z.number().int().min(1).max(5).optional().default(3),
   chew: z.number().int().min(1).max(5).optional().default(3),
-  samplePriceBdt: z.number().min(0).max(100000),
-  originalPriceBdt: z.number().min(0).max(100000).optional().nullable(),
+  samplePriceBdt: z.number().min(0).max(200000),
+  originalPriceBdt: z.number().min(0).max(200000).optional().nullable(),
   packWeight: z.string().trim().max(40).optional().default("500 g"),
   stockQty: z.number().int().min(0).max(100000).optional().default(50),
   isActive: z.boolean().optional().default(true),
@@ -46,6 +51,7 @@ const ProductSchema = z.object({
   story: z.string().trim().max(1200).optional().default(""),
   storyBn: z.string().trim().max(1200).optional().nullable(),
   sortOrder: z.number().int().min(0).max(10000).optional().default(100),
+  categorySortOrder: z.number().int().min(0).max(10000).optional().default(100),
 });
 
 function toDbPayload(data: z.infer<typeof ProductSchema>) {
@@ -82,7 +88,26 @@ function toDbPayload(data: z.infer<typeof ProductSchema>) {
     story: data.story,
     story_bn: data.storyBn || null,
     sort_order: data.sortOrder,
+    category_sort_order: data.categorySortOrder,
   };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function attachVariants(supabase: any, rows: any[]) {
+  const { data: varRows } = await supabase
+    .from("mc_product_variants")
+    .select("*")
+    .order("sort_order", { ascending: true });
+  const map = new Map<string, ProductVariantRecord[]>();
+  if (varRows) {
+    for (const vr of varRows) {
+      const m = mapDbVariant(vr);
+      const arr = map.get(m.productId) ?? [];
+      arr.push(m);
+      map.set(m.productId, arr);
+    }
+  }
+  return rows.map((r) => mapDbProduct(r, map.get(r.id) ?? []));
 }
 
 export async function GET(req: Request) {
@@ -102,10 +127,8 @@ export async function GET(req: Request) {
     if (error) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
-    return NextResponse.json({
-      success: true,
-      products: (data || []).map(mapDbProduct),
-    });
+    const products = await attachVariants(admin.supabase, data || []);
+    return NextResponse.json({ success: true, products });
   }
 
   const supabase = createSupabasePublicClient();
@@ -132,11 +155,8 @@ export async function GET(req: Request) {
     });
   }
 
-  return NextResponse.json({
-    success: true,
-    source: "supabase",
-    products: (data || []).map(mapDbProduct),
-  });
+  const products = await attachVariants(supabase, data || []);
+  return NextResponse.json({ success: true, source: "supabase", products });
 }
 
 export async function POST(req: Request) {
@@ -164,8 +184,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
 
+    // Automatically seed default variant for new product
+    const { data: defVar } = await admin.supabase
+      .from("mc_product_variants")
+      .insert({
+        product_id: data.id,
+        label: parsed.data.packWeight || "500 g",
+        sku: `${data.id.toUpperCase()}-${(parsed.data.packWeight || "500G").replace(/\s+/g, "").toUpperCase()}`,
+        price_bdt: parsed.data.samplePriceBdt,
+        compare_price_bdt: parsed.data.originalPriceBdt ?? null,
+        stock_qty: parsed.data.stockQty,
+        is_default: true,
+        is_active: true,
+        sort_order: 1,
+      })
+      .select("*");
+
+    const variants = (defVar || []).map(mapDbVariant);
     return NextResponse.json(
-      { success: true, product: mapDbProduct(data) },
+      { success: true, product: mapDbProduct(data, variants) },
       { status: 201 }
     );
   } catch (err) {
@@ -183,14 +220,17 @@ export async function PUT(req: Request) {
   try {
     const body = await req.json();
 
-    // Bulk reorder support (matches RAIB serial sorting!)
+    // Bulk reorder support: global (`sort_order`) OR scoped inside a single category (`category_sort_order`)!
     if (Array.isArray(body.orderedIds) && body.orderedIds.length > 0) {
+      const col = body.category ? "category_sort_order" : "sort_order";
       for (let i = 0; i < body.orderedIds.length; i++) {
         const pid = String(body.orderedIds[i]);
-        const { error } = await admin.supabase
+        let q = admin.supabase
           .from("mc_products")
-          .update({ sort_order: i + 1 })
+          .update({ [col]: i + 1 })
           .eq("id", pid);
+        if (body.category) q = q.eq("category", String(body.category));
+        const { error } = await q;
         if (error) {
           return NextResponse.json({ success: false, error: error.message }, { status: 400 });
         }
@@ -199,10 +239,8 @@ export async function PUT(req: Request) {
         .from("mc_products")
         .select("*")
         .order("sort_order", { ascending: true });
-      return NextResponse.json({
-        success: true,
-        products: (data || []).map(mapDbProduct),
-      });
+      const products = await attachVariants(admin.supabase, data || []);
+      return NextResponse.json({ success: true, products });
     }
 
     const parsed = ProductSchema.safeParse(body);
@@ -227,7 +265,8 @@ export async function PUT(req: Request) {
       return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     }
 
-    return NextResponse.json({ success: true, product: mapDbProduct(data) });
+    const [product] = await attachVariants(admin.supabase, [data]);
+    return NextResponse.json({ success: true, product });
   } catch (err) {
     console.error("PUT /api/products:", err);
     return NextResponse.json({ success: false, error: "Failed to update product." }, { status: 500 });

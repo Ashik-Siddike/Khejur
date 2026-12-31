@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Sun, Moon, ShoppingBag, Menu, X } from "lucide-react";
+import Link from "next/link";
+import { Sun, Moon, ShoppingBag, Menu, X, User } from "lucide-react";
 import { ambientAudio } from "@/lib/ambientAudio";
 
 export type Locale = "en" | "bn";
@@ -157,6 +158,20 @@ export function SiteHeader({
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
+
+          {/* Customer Account link */}
+          <Link
+            href="/account"
+            aria-label={locale === "bn" ? "আমার অ্যাকাউন্ট" : "My Account"}
+            title={locale === "bn" ? "আমার অ্যাকাউন্ট" : "My Account"}
+            className={`p-2 rounded-full border transition ${
+              isDark
+                ? "border-[#B88B4A]/40 text-[#EFE3CE] hover:bg-[#3A271D]"
+                : "border-[#8B6441]/40 text-[#583F2F] hover:bg-[#DFCEB4]"
+            }`}
+          >
+            <User className="w-4 h-4" />
+          </Link>
 
           {/* Sample Iftar Box bag */}
           <button

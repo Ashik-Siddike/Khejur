@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import { Alegreya, Aref_Ruqaa, Readex_Pro, Hind_Siliguri } from "next/font/google";
+import "./self-hosted-fonts.css";
 import "./globals.css";
 import { SmoothScrollProvider } from "@/components/SmoothScrollProvider";
 
@@ -16,35 +16,6 @@ const displayFont = localFont({
   variable: "--font-display",
   display: "swap",
   weight: "400",
-});
-
-const editorialSerif = Alegreya({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
-  variable: "--font-serif",
-  display: "swap",
-});
-
-const arabicCalligraphy = Aref_Ruqaa({
-  subsets: ["arabic"],
-  weight: ["400", "700"],
-  variable: "--font-arabic",
-  display: "swap",
-});
-
-const uiSans = Readex_Pro({
-  subsets: ["latin", "arabic"],
-  weight: ["300", "400", "500", "600", "700"],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const banglaFont = Hind_Siliguri({
-  subsets: ["bengali", "latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-bangla",
-  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -68,7 +39,7 @@ export default function RootLayout({
     <html
       lang="en"
       data-atmosphere="dawn"
-      className={`${displayFont.variable} ${editorialSerif.variable} ${arabicCalligraphy.variable} ${uiSans.variable} ${banglaFont.variable}`}
+      className={displayFont.variable}
       suppressHydrationWarning
     >
       <body className="antialiased" suppressHydrationWarning>

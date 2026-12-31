@@ -23,10 +23,12 @@ import {
   type CartItem,
 } from "@/lib/cartStorage";
 import { getGiftText, getProductText, getSavedLocale, saveLocale, toBnDigits } from "@/lib/i18nBn";
-import type {
-  GiftPresetRecord,
-  ProductRecord,
-  StorefrontPayload,
+import {
+  DEFAULT_SECTION_VISIBILITY,
+  type GiftPresetRecord,
+  type ProductRecord,
+  type ProductVariantRecord,
+  type StorefrontPayload,
 } from "@/lib/types";
 
 export interface SectionAnchorState {
@@ -65,7 +67,9 @@ interface MuslimCornerExperienceProps {
 }
 
 export function MuslimCornerExperience({ storefront }: MuslimCornerExperienceProps) {
-  const { products, gifts, regions, settings } = storefront;
+  const { categories, products, gifts, regions, settings } = storefront;
+  const vis = settings.section_visibility ?? DEFAULT_SECTION_VISIBILITY;
+  const showFloatingDate = settings.show_floating_date !== false;
 
   const [atmosphere, setAtmosphere] = useState<Atmosphere>("dawn");
   const [locale, setLocale] = useState<Locale>("en");
@@ -254,10 +258,17 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
     });
   };
 
-  const handleAddVariety = (variety: ProductRecord) => {
+  const handleAddVariety = (variety: ProductRecord, variant?: ProductVariantRecord) => {
     const vtx = getProductText(variety, locale);
+    const activeVariant =
+      variant ??
+      (variety.variants || []).find((v) => v.isActive && v.isDefault) ??
+      (variety.variants || []).find((v) => v.isActive);
+    const unitPrice = activeVariant ? activeVariant.priceBdt : variety.samplePriceBdt;
+    const weightLabel = activeVariant ? activeVariant.label : variety.packWeight;
+
     setBoxItems((prev) => {
-      const key = `var-${variety.id}`;
+      const key = `var-${variety.id}-${activeVariant?.id ?? "base"}`;
       const existing = prev.find((i) => i.key === key);
       if (existing) {
         return prev.map((i) => (i.key === key ? { ...i, qty: i.qty + 1 } : i));
@@ -268,9 +279,11 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
           key,
           kind: "product",
           id: variety.id,
+          variantId: activeVariant?.id,
+          variantLabel: activeVariant?.label,
           name: variety.name,
-          subtitle: `${variety.packWeight} · ${vtx.origin}`,
-          unitPriceBdt: variety.samplePriceBdt,
+          subtitle: `${weightLabel} · ${vtx.origin}`,
+          unitPriceBdt: unitPrice,
           qty: 1,
         },
       ];
@@ -361,18 +374,21 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
       )}
 
       {/* Keep left-side mask active only while palm is fading out so traveling date reaches #ripening LEFT video cleanly */}
-      <CinematicOasisCanvas
-        heroProgressRef={heroProgressRef}
-        pageProgressRef={pageProgressRef}
-        anchorsRef={anchorsRef}
-        iftarProgressRef={iftarProgressRef}
-        iftarActiveRef={iftarActiveRef}
-        iftarPastRef={iftarPastRef}
-        iftarBowlNdcRef={iftarBowlNdcRef}
-        atmosphere={atmosphere}
-        maskLeftForHero={heroProgressHud < 0.985}
-        isMobileLayout={isMobileLayout}
-      />
+      {vis.canopy && (
+        <CinematicOasisCanvas
+          heroProgressRef={heroProgressRef}
+          pageProgressRef={pageProgressRef}
+          anchorsRef={anchorsRef}
+          iftarProgressRef={iftarProgressRef}
+          iftarActiveRef={iftarActiveRef}
+          iftarPastRef={iftarPastRef}
+          iftarBowlNdcRef={iftarBowlNdcRef}
+          atmosphere={atmosphere}
+          maskLeftForHero={heroProgressHud < 0.985}
+          isMobileLayout={isMobileLayout}
+          showFloatingDate={showFloatingDate}
+        />
+      )}
 
       {/* Cinematic stage whisper elevated cleanly above WebGL canvas (z-40) */}
       <div
@@ -404,55 +420,68 @@ export function MuslimCornerExperience({ storefront }: MuslimCornerExperiencePro
       <DayProgressRail locale={locale} />
 
       <main className="relative">
-        <HeroPalmChapter
-          brandName={settings.brand_name}
-          atmosphere={atmosphere}
-          locale={locale}
-          heroStageLabel={getStageLabel(heroProgressHud, locale)}
-          heroProgress={heroProgressHud}
-          onStartFlight={handleStartFlight}
-        />
+        {vis.canopy && (
+          <HeroPalmChapter
+            brandName={settings.brand_name}
+            atmosphere={atmosphere}
+            locale={locale}
+            heroStageLabel={getStageLabel(heroProgressHud, locale)}
+            heroProgress={heroProgressHud}
+            onStartFlight={handleStartFlight}
+          />
+        )}
 
-        <RipeningChapter
-          ripenDay={ripenDay}
-          onJumpToDay={handleJumpToDay}
-          atmosphere={atmosphere}
-          locale={locale}
-        />
+        {vis.ripening && (
+          <RipeningChapter
+            ripenDay={ripenDay}
+            onJumpToDay={handleJumpToDay}
+            atmosphere={atmosphere}
+            locale={locale}
+          />
+        )}
 
-        <AnatomyChapter atmosphere={atmosphere} locale={locale} />
+        {vis.anatomy && <AnatomyChapter atmosphere={atmosphere} locale={locale} />}
 
-        <OasisTerroirChapter locale={locale} regions={regions} />
+        {vis.oasis && <OasisTerroirChapter locale={locale} regions={regions} />}
 
-        <HeritageChapter locale={locale} />
+        {vis.heritage && <HeritageChapter locale={locale} />}
 
-        <IftarSofraChapter
-          locale={locale}
-          locationOverride={iftarLocationOverride}
-        />
+        {vis.iftar && (
+          <IftarSofraChapter
+            locale={locale}
+            locationOverride={iftarLocationOverride}
+          />
+        )}
 
-        <CollectionChapter
-          atmosphere={atmosphere}
-          locale={locale}
-          products={products}
-          stockUrgencyText={settings.stock_urgency_text}
-          onAddToBox={handleAddVariety}
-        />
+        {vis.collection && (
+          <CollectionChapter
+            atmosphere={atmosphere}
+            locale={locale}
+            categories={categories}
+            products={products}
+            stockUrgencyText={settings.stock_urgency_text}
+            onAddToBox={handleAddVariety}
+          />
+        )}
 
-        <PairingFinderChapter
-          atmosphere={atmosphere}
-          locale={locale}
-          products={products}
-          onAddToBox={handleAddVariety}
-        />
+        {vis.pairing && (
+          <PairingFinderChapter
+            atmosphere={atmosphere}
+            locale={locale}
+            products={products}
+            onAddToBox={handleAddVariety}
+          />
+        )}
 
-        <GiftingChapter
-          brandName={settings.brand_name}
-          locale={locale}
-          gifts={gifts}
-          products={products}
-          onAddGiftBox={handleAddGiftBox}
-        />
+        {vis.gifting && (
+          <GiftingChapter
+            brandName={settings.brand_name}
+            locale={locale}
+            gifts={gifts}
+            products={products}
+            onAddGiftBox={handleAddGiftBox}
+          />
+        )}
       </main>
 
       <MajlisFooter locale={locale} settings={settings} />

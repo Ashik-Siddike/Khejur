@@ -10,6 +10,7 @@ const CouponSchema = z.object({
   min_order_bdt: z.number().min(0).default(0),
   max_discount_bdt: z.number().positive().nullable().optional(),
   usage_limit: z.number().int().positive().nullable().optional(),
+  starts_at: z.string().nullable().optional(),
   expires_at: z.string().nullable().optional(),
   description: z.string().max(200).optional().default(""),
   is_active: z.boolean().optional().default(true),
@@ -43,7 +44,11 @@ export async function POST(req: Request) {
   const { id: _ignore, ...payload } = parsed.data;
   const { data, error } = await admin.supabase
     .from("mc_coupons")
-    .insert({ ...payload, expires_at: payload.expires_at || null })
+    .insert({
+      ...payload,
+      starts_at: payload.starts_at || null,
+      expires_at: payload.expires_at || null,
+    })
     .select("*")
     .single();
   if (error) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
@@ -62,7 +67,11 @@ export async function PUT(req: Request) {
   const { id, ...updates } = parsed.data;
   const { data, error } = await admin.supabase
     .from("mc_coupons")
-    .update({ ...updates, expires_at: updates.expires_at || null })
+    .update({
+      ...updates,
+      starts_at: updates.starts_at || null,
+      expires_at: updates.expires_at || null,
+    })
     .eq("id", id)
     .select("*")
     .single();

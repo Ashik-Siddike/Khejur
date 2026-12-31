@@ -44,6 +44,7 @@ function TrackOrderInner() {
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [message, setMessage] = useState("");
   const [waNumber, setWaNumber] = useState(process.env.NEXT_PUBLIC_WHATSAPP_FALLBACK || "+8801700000000");
+  const [brandName, setBrandName] = useState("Muslim Corner");
 
   useEffect(() => {
     setLocale(getSavedLocale());
@@ -53,6 +54,7 @@ function TrackOrderInner() {
       .then((r) => r.json())
       .then((d) => {
         if (d?.settings?.whatsapp_number) setWaNumber(d.settings.whatsapp_number);
+        if (d?.settings?.brand_name) setBrandName(d.settings.brand_name);
       })
       .catch(() => {});
   }, [params]);
@@ -232,6 +234,22 @@ function TrackOrderInner() {
                   <span className="opacity-75">{isBn ? `মোট (${order.payment_method})` : `Total (${order.payment_method})`}</span>
                   <span className="font-bold text-[#7C4227] tabular-nums">{formatBdt(Number(order.total_bdt), locale)}</span>
                 </div>
+                {order.payment_status && (
+                  <div className="flex justify-between text-xs pt-1">
+                    <span className="opacity-75">{isBn ? "পেমেন্ট অবস্থা" : "Payment Status"}</span>
+                    <span className="font-semibold capitalize text-[#3C4A33]">
+                      {order.payment_status.replace("_", " ")}
+                    </span>
+                  </div>
+                )}
+                {(order.courier_name || order.tracking_code) && (
+                  <div className="flex justify-between text-xs pt-1">
+                    <span className="opacity-75">{isBn ? "কুরিয়ার ও ট্র্যাকিং" : "Courier & Tracking"}</span>
+                    <span className="font-semibold tabular-nums">
+                      {[order.courier_name, order.tracking_code].filter(Boolean).join(" · ")}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <button
@@ -240,7 +258,7 @@ function TrackOrderInner() {
                   openWhatsAppUrl(
                     buildWhatsAppSendUrl(
                       waNumber,
-                      `Assalamu Alaikum! Checking on my Muslim Corner order *${order.order_number}* (Status: ${order.order_status}).`
+                      `Assalamu Alaikum! Checking on my ${brandName} order *${order.order_number}* (Status: ${order.order_status}).`
                     )
                   )
                 }

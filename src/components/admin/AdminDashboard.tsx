@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -9,35 +9,45 @@ import {
   Database,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
+  FolderTree,
   Gift,
+  Images,
+  Layers,
   LayoutDashboard,
   LogOut,
   MapPin,
-  MessageCircle,
   Package,
   Plus,
-  Printer,
   RefreshCw,
   Save,
+  Search,
   Settings,
   ShoppingBag,
   Ticket,
   Trash2,
   Upload,
+  Users,
+  X,
 } from "lucide-react";
 import type {
   AnalyticsRow,
+  CategoryRecord,
   CouponRecord,
   GiftPresetRecord,
   OasisRegionRecord,
   OrderRecord,
-  OrderStatus,
   ProductRecord,
+  SectionVisibility,
   StoreSettings,
 } from "@/lib/types";
-import { DEFAULT_STORE_SETTINGS } from "@/lib/types";
-import { buildAdminReplyWhatsAppUrl, openWhatsAppUrl } from "@/lib/whatsapp";
+import { DEFAULT_SECTION_VISIBILITY, DEFAULT_STORE_SETTINGS } from "@/lib/types";
 import { RecaptchaBox } from "@/components/admin/RecaptchaBox";
+import { AdminCategoriesTab } from "@/components/admin/AdminCategoriesTab";
+import { AdminProductModal } from "@/components/admin/AdminProductModal";
+import { AdminOrdersTab } from "@/components/admin/AdminOrdersTab";
+import { AdminCustomersTab } from "@/components/admin/AdminCustomersTab";
 
 const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || "";
 
@@ -45,23 +55,29 @@ type TabId =
   | "overview"
   | "orders"
   | "products"
+  | "categories"
+  | "customers"
   | "gifts"
   | "coupons"
   | "settings"
   | "backup";
 
-const ORDER_STATUSES: OrderStatus[] = [
-  "Pending",
-  "Confirmed",
-  "Packed",
-  "Shipped",
-  "Delivered",
-  "Cancelled",
+const SECTION_LABELS: Array<{ key: keyof SectionVisibility; label: string; hint: string }> = [
+  { key: "canopy", label: "Hero Date Palm", hint: "Opening 3D palm tree & bunch" },
+  { key: "ripening", label: "200 Days Ripening", hint: "Scroll-scrubbed time-lapse video" },
+  { key: "anatomy", label: "Four Crown Cultivars", hint: "Interactive 3D glass bowl showcase" },
+  { key: "oasis", label: "Oasis Terroir Atlas", hint: "Al-Ula, Madinah, Qassim, Al-Ahsa" },
+  { key: "heritage", label: "Revelation & Time", hint: "Quran, Sunnah & nutrition wisdom" },
+  { key: "iftar", label: "Iftar Sofra & Timer", hint: "Live location Maghrib countdown" },
+  { key: "collection", label: "Curated Collection", hint: "Shoppable date grid & variants" },
+  { key: "pairing", label: "Pairing Finder", hint: "Taste-profile recommendation guide" },
+  { key: "gifting", label: "Vessels of Karam", hint: "Keepsake gift boxes drawer" },
 ];
 
 const EMPTY_PRODUCT: ProductRecord = {
   id: "",
   name: "",
+  nameBn: "",
   arabic: "",
   origin: "Al-Madinah, KSA",
   regionTag: "Madinah",
@@ -76,6 +92,7 @@ const EMPTY_PRODUCT: ProductRecord = {
   sweetness: 3,
   chew: 3,
   samplePriceBdt: 1000,
+  originalPriceBdt: null,
   packWeight: "500 g",
   stockQty: 30,
   isActive: true,
@@ -85,14 +102,19 @@ const EMPTY_PRODUCT: ProductRecord = {
   highlightHex: "#8B4221",
   accentHex: "#C87B2D",
   imageUrl: "",
+  galleryUrls: [],
   pairing: "Cardamom Arabic qahwa",
   story: "",
+  storyBn: "",
   sortOrder: 50,
+  categorySortOrder: 50,
+  variants: [],
 };
 
 const EMPTY_GIFT: GiftPresetRecord = {
   id: "",
   name: "",
+  nameBn: "",
   subtitle: "",
   slots: 4,
   defaultIds: ["ajwa", "medjool", "sukkari", "sagai"],
@@ -102,6 +124,21 @@ const EMPTY_GIFT: GiftPresetRecord = {
   isActive: true,
   sortOrder: 10,
 };
+
+function getCouponBadge(c: CouponRecord): { label: string; cls: string } {
+  if (!c.is_active) return { label: "Paused", cls: "bg-[#DFCEB4] text-[#583F2F]" };
+  const now = Date.now();
+  if (c.starts_at && new Date(c.starts_at).getTime() > now) {
+    return { label: "Scheduled", cls: "bg-[#B88B4A]/25 text-[#6D4715]" };
+  }
+  if (c.expires_at && new Date(c.expires_at).getTime() < now) {
+    return { label: "Expired", cls: "bg-[#7C4227] text-[#EFE3CE]" };
+  }
+  if (c.usage_limit && c.used_count >= c.usage_limit) {
+    return { label: "Limit Hit", cls: "bg-[#7C4227]/80 text-[#EFE3CE]" };
+  }
+  return { label: "Active", cls: "bg-[#3C4A33] text-[#EFE3CE]" };
+}
 
 export function AdminDashboard() {
   const [authChecked, setAuthChecked] = useState(false);
@@ -125,32 +162,11 @@ export function AdminDashboard() {
   const [loadingData, setLoadingData] = useState(false);
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [orderFilter, setOrderFilter] = useState<string>("All");
-  const [orderSearch, setOrderSearch] = useState("");
-
   const [products, setProducts] = useState<ProductRecord[]>([]);
-  const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
-  const [isNewProduct, setIsNewProduct] = useState(false);
-  const [flavorInput, setFlavorInput] = useState("");
-
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [gifts, setGifts] = useState<GiftPresetRecord[]>([]);
-  const [editingGift, setEditingGift] = useState<GiftPresetRecord | null>(null);
-  const [isNewGift, setIsNewGift] = useState(false);
-
   const [regions, setRegions] = useState<OasisRegionRecord[]>([]);
-  const [editingRegion, setEditingRegion] = useState<OasisRegionRecord | null>(null);
-
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
-  const [newCoupon, setNewCoupon] = useState({
-    code: "",
-    discount_type: "fixed" as "fixed" | "percent",
-    discount_value: 200,
-    min_order_bdt: 1000,
-    max_discount_bdt: "",
-    usage_limit: "",
-    description: "",
-  });
-
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
   const [analyticsTotals, setAnalyticsTotals] = useState({
     totalViews: 0,
@@ -159,29 +175,56 @@ export function AdminDashboard() {
     totalTrackedOrders: 0,
   });
   const [analyticsRows, setAnalyticsRows] = useState<AnalyticsRow[]>([]);
+
+  // Products tab UI
+  const [prodSearch, setProdSearch] = useState("");
+  const [prodCatFilter, setProdCatFilter] = useState("all");
+  const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
+  const [isNewProduct, setIsNewProduct] = useState(false);
+
+  // Gifts & regions UI
+  const [editingGift, setEditingGift] = useState<GiftPresetRecord | null>(null);
+  const [isNewGift, setIsNewGift] = useState(false);
+  const [editingRegion, setEditingRegion] = useState<OasisRegionRecord | null>(null);
+
+  // Coupon form UI
+  const [newCoupon, setNewCoupon] = useState({
+    code: "",
+    discount_type: "fixed" as "fixed" | "percent",
+    discount_value: 200,
+    min_order_bdt: 1000,
+    max_discount_bdt: "",
+    usage_limit: "",
+    starts_at: "",
+    expires_at: "",
+    description: "",
+  });
+
   const [uploadingImage, setUploadingImage] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 2800);
+    setTimeout(() => setToast(""), 3200);
   };
 
   const loadAll = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [ordR, prodR, giftR, regR, coupR, setR, anaR] = await Promise.all([
+      const [ordR, prodR, catR, giftR, regR, coupR, setR, anaR] = await Promise.all([
         fetch("/api/orders"),
         fetch("/api/products?all=1"),
+        fetch("/api/categories?all=1"),
         fetch("/api/gifts?all=1"),
         fetch("/api/regions"),
         fetch("/api/coupons"),
         fetch("/api/settings"),
         fetch("/api/analytics"),
       ]);
-      const [ord, prod, gift, reg, coup, setD, ana] = await Promise.all([
+      const [ord, prod, cat, gift, reg, coup, setD, ana] = await Promise.all([
         ordR.json(),
         prodR.json(),
+        catR.json(),
         giftR.json(),
         regR.json(),
         coupR.json(),
@@ -190,6 +233,7 @@ export function AdminDashboard() {
       ]);
       if (ord.success) setOrders(ord.orders || []);
       if (prod.success) setProducts(prod.products || []);
+      if (cat.success) setCategories(cat.categories || []);
       if (gift.success) setGifts(gift.gifts || []);
       if (reg.success) setRegions(reg.regions || []);
       if (coup.success) setCoupons(coup.coupons || []);
@@ -257,10 +301,7 @@ export function AdminDashboard() {
     setOrders([]);
   };
 
-  const uploadMediaFile = async (
-    file: File,
-    folder: string
-  ): Promise<string | null> => {
+  const uploadMediaFile = async (file: File, folder: string): Promise<string | null> => {
     setUploadingImage(true);
     try {
       const fd = new FormData();
@@ -274,8 +315,8 @@ export function AdminDashboard() {
       }
       notify(
         data.provider === "cloudinary"
-          ? "Image uploaded to Cloudinary CDN!"
-          : "Image uploaded to Supabase Storage!"
+          ? "Uploaded to Cloudinary CDN!"
+          : "Uploaded to Supabase Storage!"
       );
       return data.url as string;
     } catch {
@@ -286,155 +327,81 @@ export function AdminDashboard() {
     }
   };
 
-  // --- Orders actions ---
-  const handleOrderStatus = async (id: string, orderStatus: OrderStatus) => {
-    const res = await fetch("/api/orders", {
+  // --- Filtered & Ordered Products (Global vs Per-Category Ordering!) ---
+  const displayedProducts = useMemo(() => {
+    const q = prodSearch.trim().toLowerCase();
+    const list = products.filter((p) => {
+      const matchCat = prodCatFilter === "all" || p.category === prodCatFilter;
+      const matchQ = !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q);
+      return matchCat && matchQ;
+    });
+    if (prodCatFilter === "all") {
+      return [...list].sort((a, b) => a.sortOrder - b.sortOrder);
+    }
+    return [...list].sort(
+      (a, b) => (a.categorySortOrder ?? a.sortOrder) - (b.categorySortOrder ?? b.sortOrder)
+    );
+  }, [products, prodCatFilter, prodSearch]);
+
+  const moveProduct = async (idx: number, dir: -1 | 1) => {
+    if (prodSearch.trim()) {
+      notify("Clear search box before reordering.");
+      return;
+    }
+    const target = idx + dir;
+    if (target < 0 || target >= displayedProducts.length) return;
+    const copy = [...displayedProducts];
+    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+    const res = await fetch("/api/products", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, orderStatus }),
+      body: JSON.stringify(
+        prodCatFilter === "all"
+          ? { orderedIds: copy.map((p) => p.id) }
+          : { orderedIds: copy.map((p) => p.id), category: prodCatFilter }
+      ),
+    });
+    const data = await res.json();
+    if (data.success && data.products) {
+      setProducts(data.products);
+      notify(
+        prodCatFilter === "all"
+          ? "Global product order saved!"
+          : `Order saved inside "${prodCatFilter}"!`
+      );
+    }
+  };
+
+  const toggleProductActive = async (p: ProductRecord) => {
+    const res = await fetch("/api/products", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...p, isActive: !p.isActive }),
     });
     const data = await res.json();
     if (data.success) {
-      setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
-      notify(`Order updated to ${orderStatus}`);
-    } else {
-      notify(data.error || "Could not update order");
+      setProducts((prev) => prev.map((x) => (x.id === p.id ? data.product : x)));
+      notify(data.product.isActive ? "Product visible!" : "Product hidden!");
     }
-  };
-
-  const handleDeleteOrder = async (id: string) => {
-    if (!confirm("Permanently delete this order record?")) return;
-    const res = await fetch(`/api/orders?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      setOrders((prev) => prev.filter((o) => o.id !== id));
-      notify("Order deleted");
-    }
-  };
-
-  const exportOrdersCsv = () => {
-    const header = [
-      "OrderNumber",
-      "Date",
-      "Customer",
-      "Phone",
-      "District",
-      "Address",
-      "Status",
-      "Payment",
-      "TotalBDT",
-      "Items",
-    ];
-    const lines = orders.map((o) =>
-      [
-        o.order_number,
-        o.created_at,
-        o.customer_name,
-        o.customer_phone,
-        o.district,
-        (o.address || "").replaceAll('"', '""'),
-        o.order_status,
-        o.payment_method,
-        o.total_bdt,
-        (o.items || []).map((i) => `${i.name} x${i.qty}`).join(" | "),
-      ]
-        .map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`)
-        .join(",")
-    );
-    const blob = new Blob([[header.join(","), ...lines].join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `muslim-corner-orders-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  // --- Product actions ---
-  const openEditProduct = (p: ProductRecord) => {
-    setEditingProduct({ ...p });
-    setFlavorInput((p.flavorNotes || []).join(", "));
-    setIsNewProduct(false);
-  };
-
-  const openNewProduct = () => {
-    setEditingProduct({ ...EMPTY_PRODUCT, sortOrder: products.length + 1 });
-    setFlavorInput("Caramel, Wild Honey");
-    setIsNewProduct(true);
-  };
-
-  const handleSaveProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingProduct) return;
-    const payload = {
-      ...editingProduct,
-      flavorNotes: flavorInput
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      badge: editingProduct.badge?.trim() || null,
-      imageUrl: editingProduct.imageUrl?.trim() || null,
-    };
-    const res = await fetch("/api/products", {
-      method: isNewProduct ? "POST" : "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      notify(data.error || "Save failed");
-      return;
-    }
-    if (isNewProduct) {
-      setProducts((prev) => [...prev, data.product]);
-    } else {
-      setProducts((prev) =>
-        prev.map((p) => (p.id === data.product.id ? data.product : p))
-      );
-    }
-    setEditingProduct(null);
-    notify(isNewProduct ? "Variety added!" : "Variety updated!");
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (!confirm(`Delete variety "${id}" permanently?`)) return;
-    const res = await fetch(`/api/products?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    if (!confirm(`Delete product "${id}" and all its variants permanently?`)) return;
+    const res = await fetch(`/api/products?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     if (res.ok) {
       setProducts((prev) => prev.filter((p) => p.id !== id));
-      notify("Variety deleted");
+      notify("Product deleted.");
     }
   };
 
-  const moveProduct = async (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= products.length) return;
-    const copy = [...products];
-    [copy[idx], copy[target]] = [copy[target], copy[idx]];
-    setProducts(copy);
-    await fetch("/api/products", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderedIds: copy.map((p) => p.id) }),
-    });
-    notify("Display order saved");
-  };
-
-  // --- Gift box & Region actions ---
+  // --- Gifts & Regions ---
   const handleSaveGift = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGift) return;
     const res = await fetch("/api/gifts", {
       method: isNewGift ? "POST" : "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...editingGift,
-        imageUrl: editingGift.imageUrl?.trim() || null,
-      }),
+      body: JSON.stringify({ ...editingGift, imageUrl: editingGift.imageUrl?.trim() || null }),
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
@@ -442,9 +409,7 @@ export function AdminDashboard() {
       return;
     }
     setGifts((prev) =>
-      isNewGift
-        ? [...prev, data.gift]
-        : prev.map((g) => (g.id === data.gift.id ? data.gift : g))
+      isNewGift ? [...prev, data.gift] : prev.map((g) => (g.id === data.gift.id ? data.gift : g))
     );
     setEditingGift(null);
     notify("Gift box saved!");
@@ -452,12 +417,10 @@ export function AdminDashboard() {
 
   const handleDeleteGift = async (id: string) => {
     if (!confirm(`Delete gift box "${id}"?`)) return;
-    const res = await fetch(`/api/gifts?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    const res = await fetch(`/api/gifts?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     if (res.ok) {
       setGifts((prev) => prev.filter((g) => g.id !== id));
-      notify("Gift box deleted");
+      notify("Gift box deleted.");
     }
   };
 
@@ -467,24 +430,19 @@ export function AdminDashboard() {
     const res = await fetch("/api/regions", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...editingRegion,
-        imageUrl: editingRegion.imageUrl?.trim() || null,
-      }),
+      body: JSON.stringify({ ...editingRegion, imageUrl: editingRegion.imageUrl?.trim() || null }),
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
       notify(data.error || "Region save failed");
       return;
     }
-    setRegions((prev) =>
-      prev.map((r) => (r.id === data.region.id ? data.region : r))
-    );
+    setRegions((prev) => prev.map((r) => (r.id === data.region.id ? data.region : r)));
     setEditingRegion(null);
     notify("Oasis region updated!");
   };
 
-  // --- Coupon actions ---
+  // --- Coupons (with Start & Expiry Dates!) ---
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/coupons", {
@@ -495,10 +453,10 @@ export function AdminDashboard() {
         discount_type: newCoupon.discount_type,
         discount_value: Number(newCoupon.discount_value),
         min_order_bdt: Number(newCoupon.min_order_bdt || 0),
-        max_discount_bdt: newCoupon.max_discount_bdt
-          ? Number(newCoupon.max_discount_bdt)
-          : null,
+        max_discount_bdt: newCoupon.max_discount_bdt ? Number(newCoupon.max_discount_bdt) : null,
         usage_limit: newCoupon.usage_limit ? Number(newCoupon.usage_limit) : null,
+        starts_at: newCoupon.starts_at ? new Date(newCoupon.starts_at).toISOString() : null,
+        expires_at: newCoupon.expires_at ? new Date(`${newCoupon.expires_at}T23:59:59Z`).toISOString() : null,
         description: newCoupon.description,
         is_active: true,
       }),
@@ -516,6 +474,8 @@ export function AdminDashboard() {
       min_order_bdt: 1000,
       max_discount_bdt: "",
       usage_limit: "",
+      starts_at: "",
+      expires_at: "",
       description: "",
     });
     notify("Coupon created!");
@@ -557,21 +517,14 @@ export function AdminDashboard() {
       return;
     }
     setSettings(data.settings);
-    notify("Storefront & WhatsApp settings saved!");
+    notify("All storefront settings saved!");
   };
 
-  // --- Backup Restore ---
   const handleRestoreFile = async (file: File) => {
-    if (
-      !confirm(
-        "Restore this JSON backup into the connected Supabase database? Matching records will be updated/upserted."
-      )
-    )
-      return;
+    if (!confirm("Restore this JSON backup into Supabase? Matching records will be updated.")) return;
     setRestoringBackup(true);
     try {
-      const text = await file.text();
-      const json = JSON.parse(text);
+      const json = JSON.parse(await file.text());
       const res = await fetch("/api/admin/restore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -582,7 +535,7 @@ export function AdminDashboard() {
         notify(data.error || "Restore failed");
         return;
       }
-      notify("Backup restored cleanly!");
+      notify("Full backup restored cleanly!");
       loadAll();
     } catch {
       notify("Invalid JSON backup file.");
@@ -591,23 +544,18 @@ export function AdminDashboard() {
     }
   };
 
-  // Metrics
+  // Derived Metrics
+  const lowThreshold = settings.low_stock_threshold ?? 10;
   const totalRevenue = orders
     .filter((o) => o.order_status !== "Cancelled")
     .reduce((s, o) => s + Number(o.total_bdt || 0), 0);
   const pendingCount = orders.filter((o) => o.order_status === "Pending").length;
-  const lowStock = products.filter((p) => p.stockQty <= 10);
-
-  const filteredOrders = orders.filter((o) => {
-    const matchesStatus = orderFilter === "All" || o.order_status === orderFilter;
-    const q = orderSearch.trim().toLowerCase();
-    const matchesQuery =
-      !q ||
-      o.order_number.toLowerCase().includes(q) ||
-      o.customer_name.toLowerCase().includes(q) ||
-      o.customer_phone.toLowerCase().includes(q);
-    return matchesStatus && matchesQuery;
-  });
+  const verifyCount = orders.filter((o) => o.payment_status === "pending_verification").length;
+  const lowStock = products.filter((p) => p.stockQty <= lowThreshold);
+  const uniqueCustomers = new Set(
+    orders.map((o) => (o.customer_phone || "").replace(/\D/g, "").slice(-10))
+  ).size;
+  const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
   if (!authChecked) {
     return (
@@ -622,12 +570,13 @@ export function AdminDashboard() {
       <div className="min-h-screen bg-[#EDE3D0] text-[#2D1C14] surface-grain flex items-center justify-center px-5 py-12">
         <div className="w-full max-w-md rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-8 space-y-6 soft-oasis-shadow">
           <div className="space-y-2 text-center">
-            <h1 className="font-display text-3xl sm:text-4xl">Muslim Corner</h1>
+            <h1 className="font-display text-3xl sm:text-4xl">{settings.brand_name}</h1>
             <p className="font-ui text-xs font-semibold text-[#7C4227]">
-              Admin &amp; Inventory Console
+              E-Commerce Admin &amp; Inventory Console
             </p>
             <p className="font-ui text-xs text-[#583F2F]">
-              Sign in with your Supabase Auth account registered in <code className="bg-[#DFCEB4] px-1 rounded">mc_admin_users</code>.
+              Sign in with your Supabase Auth account registered in{" "}
+              <code className="bg-[#DFCEB4] px-1 rounded">mc_admin_users</code>.
             </p>
           </div>
 
@@ -686,29 +635,40 @@ export function AdminDashboard() {
     );
   }
 
-  const tabs: Array<{ id: TabId; label: string; Icon: typeof LayoutDashboard }> = [
+  const navItems: Array<{ id: TabId; label: string; badge?: number; Icon: typeof LayoutDashboard }> = [
     { id: "overview", label: "Overview", Icon: LayoutDashboard },
-    { id: "orders", label: `Orders (${orders.length})`, Icon: ShoppingBag },
-    { id: "products", label: `Dates (${products.length})`, Icon: Package },
+    { id: "orders", label: "Orders", badge: verifyCount || pendingCount || undefined, Icon: ShoppingBag },
+    { id: "products", label: `Products (${products.length})`, Icon: Package },
+    { id: "categories", label: `Categories (${categories.length})`, Icon: FolderTree },
+    { id: "customers", label: `Customers (${uniqueCustomers})`, Icon: Users },
     { id: "gifts", label: "Gifts & Oases", Icon: Gift },
     { id: "coupons", label: `Coupons (${coupons.length})`, Icon: Ticket },
-    { id: "settings", label: "WhatsApp & Settings", Icon: Settings },
-    { id: "backup", label: "Backup & Recovery", Icon: Database },
+    { id: "settings", label: "Store Settings", Icon: Settings },
+    { id: "backup", label: "Backup & Restore", Icon: Database },
   ];
+
+  const vis = settings.section_visibility ?? DEFAULT_SECTION_VISIBILITY;
 
   return (
     <div className="min-h-screen bg-[#EDE3D0] text-[#2D1C14] surface-grain font-ui">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 bg-[#291B14] text-[#EFE3CE] border-b border-[#B88B4A]/35 px-5 sm:px-8 h-16 flex items-center justify-between gap-4 print:hidden">
+      <header className="sticky top-0 z-40 bg-[#291B14] text-[#EFE3CE] border-b border-[#B88B4A]/35 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 print:hidden">
         <div className="flex items-center gap-3 min-w-0">
           <Link href="/" className="p-2 rounded-full border border-[#B88B4A]/40 hover:bg-[#3A251A]">
             <ArrowLeft className="w-4 h-4" />
           </Link>
-          <span className="font-display text-2xl leading-none truncate">Muslim Corner</span>
-          <span className="hidden sm:inline text-xs text-[#DC9B48]">Admin</span>
+          <span className="font-display text-2xl leading-none truncate">{settings.brand_name}</span>
+          <span className="hidden sm:inline text-xs text-[#DC9B48] font-semibold">Admin</span>
         </div>
 
-        <div className="flex items-center gap-2.5 text-xs">
+        <div className="flex items-center gap-2 text-xs">
+          <Link
+            href="/"
+            target="_blank"
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#B88B4A]/35 hover:bg-[#3A251A]"
+          >
+            <Eye className="w-3.5 h-3.5" /> Storefront
+          </Link>
           <button
             type="button"
             onClick={loadAll}
@@ -717,14 +677,13 @@ export function AdminDashboard() {
             <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? "animate-spin" : ""}`} />
             <span className="hidden sm:inline">Refresh</span>
           </button>
-          <span className="hidden md:inline text-[#CDB99C]">{adminUser.email}</span>
           <button
             type="button"
             onClick={handleLogout}
             className="px-3 py-1.5 rounded-full bg-[#7C4227] hover:bg-[#934E2E] text-[#EFE3CE] inline-flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
+            <span className="hidden sm:inline">Sign Out</span>
           </button>
         </div>
       </header>
@@ -736,1181 +695,943 @@ export function AdminDashboard() {
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-5 sm:px-8 py-8 space-y-6">
-        {/* Tabs */}
-        <nav className="flex flex-wrap gap-2 print:hidden">
-          {tabs.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-4 py-2 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition ${
-                  active
-                    ? "bg-[#2D1C14] text-[#EFE3CE] border-[#2D1C14]"
-                    : "bg-[#F4EBD9] text-[#583F2F] border-[#8B6441]/30 hover:border-[#2D1C14]"
-                }`}
-              >
-                <t.Icon className="w-3.5 h-3.5" />
-                {t.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* TAB 1: OVERVIEW */}
-        {tab === "overview" && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {[
-                { label: "Total Revenue", val: `৳${totalRevenue.toLocaleString()}` },
-                { label: "Pending Orders", val: pendingCount },
-                { label: "Active Varieties", val: products.filter((p) => p.isActive).length },
-                { label: "WhatsApp Clicks", val: analyticsTotals.totalWhatsappClicks },
-                { label: "Total Orders", val: orders.length },
-                { label: "Today Views", val: analyticsTotals.todayViews },
-                { label: "All-Time Views", val: analyticsTotals.totalViews },
-                { label: "Low Stock (≤10)", val: lowStock.length },
-              ].map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-1"
+      <div className="max-w-[1440px] mx-auto flex flex-col lg:flex-row gap-6 px-4 sm:px-8 py-6">
+        {/* Desktop Sidebar / Mobile Scrollable Pill Nav */}
+        <aside className="lg:w-60 shrink-0 print:hidden">
+          <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0 lg:sticky lg:top-22">
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`shrink-0 flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl text-xs font-semibold border transition text-left ${
+                    active
+                      ? "bg-[#2D1C14] text-[#EFE3CE] border-[#2D1C14]"
+                      : "bg-[#F4EBD9] text-[#583F2F] border-[#B88B4A]/25 hover:border-[#2D1C14]/50"
+                  }`}
                 >
-                  <div className="text-xs text-[#583F2F]">{stat.label}</div>
-                  <div className="font-serif font-semibold text-2xl sm:text-3xl tabular-nums">
-                    {stat.val}
+                  <span className="inline-flex items-center gap-2">
+                    <item.Icon className="w-4 h-4 shrink-0" />
+                    {item.label}
+                  </span>
+                  {item.badge ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#C87B2D] text-[#EFE3CE] tabular-nums">
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 space-y-6">
+          {/* 1. OVERVIEW */}
+          {tab === "overview" && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="font-serif font-semibold text-3xl">Store Overview</h2>
+                <p className="text-xs text-[#583F2F]">
+                  Live metrics across orders, bKash verification, catalog, and visitor traffic.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {[
+                  { label: "Total Revenue", val: `৳${totalRevenue.toLocaleString()}` },
+                  { label: "Pending Orders", val: pendingCount },
+                  { label: "bKash / MFS To Verify", val: verifyCount, highlight: verifyCount > 0 },
+                  { label: "Low Stock Items", val: lowStock.length, highlight: lowStock.length > 0 },
+                  { label: "Active Products", val: products.filter((p) => p.isActive).length },
+                  { label: "Unique Customers", val: uniqueCustomers },
+                  { label: "Today Views", val: analyticsTotals.todayViews },
+                  { label: "All-Time Views", val: analyticsTotals.totalViews },
+                ].map((s) => (
+                  <div
+                    key={s.label}
+                    className={`rounded-2xl border p-5 space-y-1 ${
+                      s.highlight
+                        ? "border-[#C87B2D] bg-[#DFCEB4]"
+                        : "border-[#B88B4A]/35 bg-[#F4EBD9]"
+                    }`}
+                  >
+                    <div className="text-xs text-[#583F2F]">{s.label}</div>
+                    <div className="font-serif font-semibold text-2xl sm:text-3xl tabular-nums">
+                      {s.val}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {verifyCount > 0 && (
+                <div className="rounded-2xl border border-[#C87B2D]/60 bg-[#DFCEB4] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span>
+                    <strong>{verifyCount} order(s)</strong> have bKash/Nagad/Rocket TrxIDs waiting for verification.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab("orders")}
+                    className="px-4 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold"
+                  >
+                    Verify Payments
+                  </button>
+                </div>
+              )}
+
+              {lowStock.length > 0 && (
+                <div className="rounded-2xl border border-[#7C4227]/40 bg-[#F4EBD9] p-5 space-y-2">
+                  <div className="font-semibold text-sm text-[#7C4227]">
+                    Low Stock Alerts (≤ {lowThreshold})
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {lowStock.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setEditingProduct(p);
+                          setIsNewProduct(false);
+                        }}
+                        className="px-3 py-1 rounded-full bg-[#EDE3D0] border border-[#7C4227]/30 text-xs font-semibold hover:bg-[#DFCEB4]"
+                      >
+                        {p.name}: {p.stockQty} left
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
+              )}
 
-            {lowStock.length > 0 && (
-              <div className="rounded-2xl border border-[#7C4227]/40 bg-[#DFCEB4] p-5 space-y-2">
-                <div className="font-semibold text-sm text-[#7C4227]">Low Stock Watch</div>
-                <div className="flex flex-wrap gap-2">
-                  {lowStock.map((p) => (
-                    <span
-                      key={p.id}
-                      className="px-3 py-1 rounded-full bg-[#F4EBD9] border border-[#7C4227]/30 text-xs font-semibold"
-                    >
-                      {p.name}: {p.stockQty} left
+              {analyticsRows.length > 0 && (
+                <div className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-serif font-semibold text-xl">Recent Daily Traffic</h3>
+                    <span className="text-xs text-[#583F2F]">
+                      WhatsApp clicks: <strong>{analyticsTotals.totalWhatsappClicks}</strong>
                     </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-serif font-semibold text-xl">Recent Orders</h2>
-                <button
-                  type="button"
-                  onClick={() => setTab("orders")}
-                  className="text-xs font-semibold underline text-[#7C4227]"
-                >
-                  Manage All
-                </button>
-              </div>
-              {orders.length === 0 ? (
-                <p className="text-xs text-[#583F2F] py-4">
-                  No orders yet. Place a test order from /checkout to see it here!
-                </p>
-              ) : (
-                <div className="divide-y divide-[#B88B4A]/25 text-xs">
-                  {orders.slice(0, 6).map((o) => (
-                    <div key={o.order_number} className="py-2.5 flex flex-wrap justify-between gap-2">
-                      <div>
-                        <strong>{o.order_number}</strong> · {o.customer_name} ({o.district})
-                      </div>
-                      <div className="flex items-center gap-3 tabular-nums">
-                        <span className="px-2 py-0.5 rounded-full bg-[#DFCEB4] font-semibold">
-                          {o.order_status}
-                        </span>
-                        <strong>৳{Number(o.total_bdt).toLocaleString()}</strong>
-                      </div>
-                    </div>
-                  ))}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs tabular-nums">
+                      <thead className="border-b border-[#B88B4A]/25 text-[#583F2F]">
+                        <tr>
+                          <th className="py-2 pr-4">Date (UTC)</th>
+                          <th className="py-2 px-4 text-right">Page Views</th>
+                          <th className="py-2 px-4 text-right">WhatsApp Clicks</th>
+                          <th className="py-2 pl-4 text-right">Orders</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#B88B4A]/15">
+                        {analyticsRows.slice(0, 7).map((r) => (
+                          <tr key={r.date}>
+                            <td className="py-2 pr-4 font-medium">{r.date}</td>
+                            <td className="py-2 px-4 text-right">{r.page_views}</td>
+                            <td className="py-2 px-4 text-right">{r.whatsapp_clicks}</td>
+                            <td className="py-2 pl-4 text-right font-semibold">{r.orders_count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* TAB 2: ORDERS */}
-        {tab === "orders" && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-1.5">
-                {["All", ...ORDER_STATUSES].map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setOrderFilter(st)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                      orderFilter === st
-                        ? "bg-[#3C4A33] text-[#EFE3CE] border-[#3C4A33]"
-                        : "bg-[#F4EBD9] border-[#8B6441]/30"
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={orderSearch}
-                  onChange={(e) => setOrderSearch(e.target.value)}
-                  placeholder="Search name, phone, order #..."
-                  className="px-3.5 py-2 rounded-full bg-[#F4EBD9] border border-[#8B6441]/35 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={exportOrdersCsv}
-                  className="px-3.5 py-2 rounded-full bg-[#2D1C14] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  CSV
-                </button>
-              </div>
-            </div>
+          {/* 2. ORDERS & bKash */}
+          {tab === "orders" && (
+            <AdminOrdersTab
+              orders={orders}
+              brandName={settings.brand_name}
+              onOrdersChange={(updater) => setOrders(updater)}
+              notify={notify}
+            />
+          )}
 
-            {filteredOrders.length === 0 ? (
-              <div className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-10 text-center text-sm text-[#583F2F]">
-                No matching orders.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredOrders.map((o) => (
-                  <div
-                    key={o.order_number}
-                    className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="font-serif font-semibold text-xl">
-                          {o.order_number} · {o.customer_name}
-                        </div>
-                        <div className="text-xs text-[#583F2F]">
-                          {o.customer_phone} · {o.address}, {o.district}
-                          {o.thana ? ` (${o.thana})` : ""} · {new Date(o.created_at).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="text-right tabular-nums">
-                        <div className="font-bold text-lg text-[#7C4227]">
-                          ৳{Number(o.total_bdt).toLocaleString()}
-                        </div>
-                        <div className="text-xs text-[#583F2F]">
-                          {o.payment_method}
-                          {o.transaction_id ? ` · ${o.transaction_id}` : ""}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-[#EDE3D0] p-3 text-xs space-y-1">
-                      {(o.items || []).map((it, idx) => (
-                        <div key={idx} className="flex justify-between">
-                          <span>
-                            {it.name} ×{it.qty} ({it.subtitle})
-                          </span>
-                          <span className="tabular-nums font-semibold">
-                            ৳{Number(it.line_total_bdt).toLocaleString()}
-                          </span>
-                        </div>
-                      ))}
-                      {o.coupon_code && (
-                        <div className="text-[#3C4A33] font-semibold">
-                          Coupon {o.coupon_code}: -৳{Number(o.discount_bdt).toLocaleString()}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <select
-                        value={o.order_status}
-                        onChange={(e) =>
-                          o.id && handleOrderStatus(o.id, e.target.value as OrderStatus)
-                        }
-                        className="px-3 py-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/40 text-xs font-semibold"
-                      >
-                        {ORDER_STATUSES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openWhatsAppUrl(buildAdminReplyWhatsAppUrl(o))}
-                          className="px-3.5 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          WhatsApp Customer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => window.print()}
-                          className="px-3 py-2 rounded-full border border-[#8B6441]/35 text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print
-                        </button>
-                        {o.id && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteOrder(o.id!)}
-                            className="p-2 rounded-full hover:bg-[#7C4227]/15 text-[#7C4227]"
-                            aria-label="Delete order"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: PRODUCTS / DATES CRUD */}
-        {tab === "products" && (
-          <div className="space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="font-serif font-semibold text-2xl">Curated Date Varieties</h2>
-              <button
-                type="button"
-                onClick={openNewProduct}
-                className="px-4 py-2.5 rounded-full bg-[#3C4A33] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                Add Date Variety
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {products.map((p, idx) => (
-                <div
-                  key={p.id}
-                  className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex items-start gap-4"
-                >
-                  <div className="w-20 h-20 rounded-xl bg-[#DFCEB4] overflow-hidden shrink-0 flex items-center justify-center border border-[#8B6441]/25">
-                    {p.imageUrl ? (
-                      <img src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <span
-                        className="w-9 h-12 rounded-full"
-                        style={{
-                          background: `radial-gradient(circle at 35% 30%, ${p.highlightHex}, ${p.skinHex})`,
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div className="font-serif font-semibold text-lg truncate">{p.name}</div>
-                      <span className="font-bold text-sm tabular-nums text-[#7C4227]">
-                        ৳{p.samplePriceBdt.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="text-xs text-[#583F2F]">
-                      {p.origin} · {p.packWeight} · Stock: <strong>{p.stockQty}</strong> ·{" "}
-                      {p.isActive ? "Active" : "Hidden"}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditProduct(p)}
-                        className="px-3 py-1.5 rounded-full bg-[#2D1C14] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveProduct(idx, -1)}
-                        className="p-1.5 rounded-full border border-[#8B6441]/30 disabled:opacity-30"
-                        aria-label="Move up"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === products.length - 1}
-                        onClick={() => moveProduct(idx, 1)}
-                        className="p-1.5 rounded-full border border-[#8B6441]/30 disabled:opacity-30"
-                        aria-label="Move down"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProduct(p.id)}
-                        className="p-1.5 ml-auto rounded-full hover:bg-[#7C4227]/15 text-[#7C4227]"
-                        aria-label="Delete variety"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+          {/* 3. PRODUCTS (Global & Per-Category Ordering + Multi-Image + Variants) */}
+          {tab === "products" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif font-semibold text-2xl">Products &amp; Ordering</h2>
+                  <p className="text-xs text-[#583F2F]">
+                    {prodCatFilter === "all"
+                      ? "Reordering global display order (All Harvests view)."
+                      : `Reordering products specifically inside "${catMap.get(prodCatFilter)?.nameEn || prodCatFilter}" category!`}
+                  </p>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: GIFTS & OASIS REGIONS */}
-        {tab === "gifts" && (
-          <div className="space-y-8">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-serif font-semibold text-2xl">Keepsake Gift Boxes</h2>
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingGift({ ...EMPTY_GIFT, sortOrder: gifts.length + 1 });
-                    setIsNewGift(true);
+                    setEditingProduct({
+                      ...EMPTY_PRODUCT,
+                      category: categories[0]?.id || "sacred",
+                      sortOrder: products.length + 1,
+                    });
+                    setIsNewProduct(true);
                   }}
-                  className="px-4 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="px-4 py-2.5 rounded-full bg-[#3C4A33] hover:bg-[#2E3927] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Gift Box
+                  <Plus className="w-4 h-4" /> Add Product
                 </button>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {gifts.map((g) => (
-                  <div
-                    key={g.id}
-                    className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 flex justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="font-serif font-semibold text-xl">{g.name}</div>
-                      <div className="text-xs text-[#583F2F]">{g.subtitle}</div>
-                      <div className="text-xs font-semibold text-[#7C4227] tabular-nums">
-                        ৳{g.samplePriceBdt.toLocaleString()} · {g.slots} slots · Stock: {g.stockQty}
+
+              <div className="flex flex-col sm:flex-row gap-3 rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-3.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#583F2F]" />
+                  <input
+                    type="text"
+                    value={prodSearch}
+                    onChange={(e) => setProdSearch(e.target.value)}
+                    placeholder="Search products by name or slug..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/30 text-xs"
+                  />
+                </div>
+                <select
+                  value={prodCatFilter}
+                  onChange={(e) => setProdCatFilter(e.target.value)}
+                  className="px-3.5 py-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/30 text-xs font-semibold"
+                >
+                  <option value="all">All Categories (Global Order)</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Category: {c.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-3">
+                {displayedProducts.map((p, idx) => {
+                  const cat = catMap.get(p.category);
+                  const photoCount = (p.imageUrl ? 1 : 0) + (p.galleryUrls?.length || 0);
+                  const varCount = p.variants?.length || 0;
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex flex-col gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveProduct(idx, -1)}
+                            className="p-1 rounded border border-[#8B6441]/30 disabled:opacity-30 hover:bg-[#DFCEB4]"
+                            title="Move up"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === displayedProducts.length - 1}
+                            onClick={() => moveProduct(idx, 1)}
+                            className="p-1 rounded border border-[#8B6441]/30 disabled:opacity-30 hover:bg-[#DFCEB4]"
+                            title="Move down"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {p.imageUrl ? (
+                          <img
+                            src={p.imageUrl}
+                            alt={p.name}
+                            className="w-16 h-14 rounded-xl object-cover border border-[#8B6441]/25 shrink-0"
+                          />
+                        ) : (
+                          <div
+                            className="w-16 h-14 rounded-xl border border-[#8B6441]/25 shrink-0"
+                            style={{ backgroundColor: p.skinHex }}
+                          />
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-serif font-semibold text-lg truncate">{p.name}</span>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#DFCEB4] font-semibold">
+                              {cat?.nameEn || p.category}
+                            </span>
+                            {!p.isActive && (
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#7C4227]/20 text-[#5B2714] font-semibold">
+                                Hidden
+                              </span>
+                            )}
+                            {p.stockQty <= lowThreshold && (
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#C87B2D] text-[#EFE3CE] font-semibold">
+                                Low Stock
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-[#583F2F] mt-1 tabular-nums">
+                            <span className="font-semibold text-[#7C4227]">৳{p.samplePriceBdt}</span>
+                            <span>{p.packWeight}</span>
+                            <span>Stock: {p.stockQty}</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Layers className="w-3 h-3" /> {varCount} variants
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Images className="w-3 h-3" /> {photoCount} photos
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleProductActive(p)}
+                          className="p-2 rounded-xl border border-[#8B6441]/35 hover:bg-[#DFCEB4]"
+                          title={p.isActive ? "Hide product" : "Show product"}
+                        >
+                          {p.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProduct(p);
+                            setIsNewProduct(false);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-[#2D1C14] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(p.id)}
+                          className="p-2 rounded-xl border border-[#7C4227]/35 text-[#7C4227] hover:bg-[#7C4227]/12"
+                          title="Delete product"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-start gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingGift({ ...g });
-                          setIsNewGift(false);
-                        }}
-                        className="p-2 rounded-full bg-[#2D1C14] text-[#EFE3CE]"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteGift(g.id)}
-                        className="p-2 rounded-full hover:bg-[#7C4227]/15 text-[#7C4227]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
+          )}
 
-            <div className="space-y-4">
-              <h2 className="font-serif font-semibold text-2xl flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-[#7C4227]" />
-                Arabian Oasis Regions
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {regions.map((r) => (
-                  <div
-                    key={r.id}
-                    className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 flex justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="font-serif font-semibold text-xl">{r.name}</div>
-                      <div className="text-xs text-[#583F2F]">{r.subtitle}</div>
-                      <div className="text-xs text-[#7C4227]">{r.annualYield}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingRegion({ ...r })}
-                      className="p-2 h-fit rounded-full bg-[#2D1C14] text-[#EFE3CE]"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+          {/* 4. CATEGORIES */}
+          {tab === "categories" && (
+            <AdminCategoriesTab
+              categories={categories}
+              products={products}
+              onReload={loadAll}
+              onUpload={uploadMediaFile}
+              uploadingImage={uploadingImage}
+              notify={notify}
+            />
+          )}
 
-        {/* TAB 5: COUPONS */}
-        {tab === "coupons" && (
-          <div className="space-y-6">
-            <form
-              onSubmit={handleCreateCoupon}
-              className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-6 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"
-            >
-              <input
-                type="text"
-                required
-                placeholder="CODE (e.g. EID300)"
-                value={newCoupon.code}
-                onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 uppercase"
-              />
-              <select
-                value={newCoupon.discount_type}
-                onChange={(e) =>
-                  setNewCoupon({
-                    ...newCoupon,
-                    discount_type: e.target.value as "fixed" | "percent",
-                  })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              >
-                <option value="fixed">Fixed (৳)</option>
-                <option value="percent">Percent (%)</option>
-              </select>
-              <input
-                type="number"
-                required
-                min={1}
-                placeholder="Discount value"
-                value={newCoupon.discount_value}
-                onChange={(e) =>
-                  setNewCoupon({ ...newCoupon, discount_value: Number(e.target.value) })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="number"
-                min={0}
-                placeholder="Min order (৳)"
-                value={newCoupon.min_order_bdt}
-                onChange={(e) =>
-                  setNewCoupon({ ...newCoupon, min_order_bdt: Number(e.target.value) })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Description"
-                value={newCoupon.description}
-                onChange={(e) => setNewCoupon({ ...newCoupon, description: e.target.value })}
-                className="col-span-2 md:col-span-3 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2.5 rounded-xl bg-[#3C4A33] text-[#EFE3CE] font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Coupon
-              </button>
-            </form>
+          {/* 5. CUSTOMERS */}
+          {tab === "customers" && (
+            <AdminCustomersTab orders={orders} brandName={settings.brand_name} />
+          )}
 
-            <div className="space-y-3">
-              {coupons.map((c) => (
-                <div
-                  key={c.id}
-                  className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-                >
-                  <div>
-                    <strong className="text-sm">{c.code}</strong> ·{" "}
-                    {c.discount_type === "fixed"
-                      ? `৳${c.discount_value} off`
-                      : `${c.discount_value}% off`}{" "}
-                    (min ৳{c.min_order_bdt}) · Used: {c.used_count}
-                    {c.usage_limit ? ` / ${c.usage_limit}` : ""}
-                    {c.description && <div className="text-[#583F2F] mt-0.5">{c.description}</div>}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoupon(c)}
-                      className={`px-3 py-1.5 rounded-full font-semibold ${
-                        c.is_active
-                          ? "bg-[#3C4A33] text-[#EFE3CE]"
-                          : "bg-[#DFCEB4] text-[#583F2F]"
-                      }`}
-                    >
-                      {c.is_active ? "Active" : "Paused"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteCoupon(c.id)}
-                      className="p-1.5 rounded-full hover:bg-[#7C4227]/15 text-[#7C4227]"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 6: SETTINGS */}
-        {tab === "settings" && (
-          <form
-            onSubmit={handleSaveSettings}
-            className="rounded-3xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-6 sm:p-8 space-y-6 text-xs"
-          >
-            <h2 className="font-serif font-semibold text-2xl">WhatsApp, Shipping &amp; Store Settings</h2>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">WhatsApp Order Number *</span>
-                <input
-                  type="text"
-                  required
-                  value={settings.whatsapp_number}
-                  onChange={(e) => setSettings({ ...settings, whatsapp_number: e.target.value })}
-                  placeholder="+8801700000000"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Brand Name</span>
-                <input
-                  type="text"
-                  value={settings.brand_name}
-                  onChange={(e) => setSettings({ ...settings, brand_name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">bKash Number</span>
-                <input
-                  type="text"
-                  value={settings.bkash_number}
-                  onChange={(e) => setSettings({ ...settings, bkash_number: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Nagad Number</span>
-                <input
-                  type="text"
-                  value={settings.nagad_number}
-                  onChange={(e) => setSettings({ ...settings, nagad_number: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Rocket Number</span>
-                <input
-                  type="text"
-                  value={settings.rocket_number}
-                  onChange={(e) => setSettings({ ...settings, rocket_number: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Free Shipping Threshold (৳)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={settings.free_shipping_threshold}
-                  onChange={(e) =>
-                    setSettings({ ...settings, free_shipping_threshold: Number(e.target.value) })
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Delivery Charge — Dhaka (৳)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={settings.delivery_charge_dhaka}
-                  onChange={(e) =>
-                    setSettings({ ...settings, delivery_charge_dhaka: Number(e.target.value) })
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Delivery Charge — Outside Dhaka (৳)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={settings.delivery_charge_outside}
-                  onChange={(e) =>
-                    setSettings({ ...settings, delivery_charge_outside: Number(e.target.value) })
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-            </div>
-
-            <div className="pt-4 border-t border-[#B88B4A]/30 space-y-3">
-              <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={settings.show_announcement}
-                  onChange={(e) =>
-                    setSettings({ ...settings, show_announcement: e.target.checked })
-                  }
-                />
-                Show top announcement banner on storefront
-              </label>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <input
-                  type="text"
-                  placeholder="Announcement (English)"
-                  value={settings.announcement_text_en}
-                  onChange={(e) =>
-                    setSettings({ ...settings, announcement_text_en: e.target.value })
-                  }
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Announcement (Bangla)"
-                  value={settings.announcement_text_bn}
-                  onChange={(e) =>
-                    setSettings({ ...settings, announcement_text_bn: e.target.value })
-                  }
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Stock urgency note (optional)"
-                  value={settings.stock_urgency_text}
-                  onChange={(e) =>
-                    setSettings({ ...settings, stock_urgency_text: e.target.value })
-                  }
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Footer address"
-                  value={settings.footer_address}
-                  onChange={(e) => setSettings({ ...settings, footer_address: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Footer phone (optional)"
-                  value={settings.footer_phone}
-                  onChange={(e) => setSettings({ ...settings, footer_phone: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="email"
-                  placeholder="Footer email (optional)"
-                  value={settings.footer_email}
-                  onChange={(e) => setSettings({ ...settings, footer_email: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Footer copyright text"
-                  value={settings.footer_copyright}
-                  onChange={(e) => setSettings({ ...settings, footer_copyright: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="url"
-                  placeholder="Facebook Page URL (optional)"
-                  value={settings.facebook_page_url}
-                  onChange={(e) => setSettings({ ...settings, facebook_page_url: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="url"
-                  placeholder="Instagram URL (optional)"
-                  value={settings.instagram_url}
-                  onChange={(e) => setSettings({ ...settings, instagram_url: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="Facebook Pixel ID (optional)"
-                  value={settings.facebook_pixel_id}
-                  onChange={(e) =>
-                    setSettings({ ...settings, facebook_pixel_id: e.target.value })
-                  }
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <input
-                  type="text"
-                  placeholder="TikTok Pixel ID (optional)"
-                  value={settings.tiktok_pixel_id}
-                  onChange={(e) => setSettings({ ...settings, tiktok_pixel_id: e.target.value })}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="px-6 py-3 rounded-full bg-[#3C4A33] hover:bg-[#2E3927] text-[#EFE3CE] text-sm font-semibold inline-flex items-center gap-2"
-            >
-              <Save className="w-4 h-4" />
-              Save All Settings
-            </button>
-          </form>
-        )}
-
-        {/* TAB 7: BACKUP & DISASTER RECOVERY */}
-        {tab === "backup" && (
-          <div className="space-y-6">
-            <div className="rounded-3xl border border-[#B88B4A]/40 bg-[#F4EBD9] p-6 sm:p-8 space-y-5">
-              <h2 className="font-serif font-semibold text-2xl">Zero-Lock-In Backup &amp; Recovery</h2>
-              <p className="text-sm text-[#583F2F] max-w-2xl leading-relaxed">
-                Download a complete portable JSON snapshot of all products, gift boxes, oasis regions, coupons, orders, settings, and analytics. If you ever lose access to this Supabase project or move accounts, create a new Supabase project, run <code className="bg-[#DFCEB4] px-1 rounded">supabase/001_schema.sql</code>, update two env vars, and upload this file below to restore everything cleanly.
-              </p>
-
-              <div className="flex flex-wrap gap-3">
-                <a
-                  href="/api/admin/backup"
-                  className="px-5 py-3 rounded-full bg-[#3C4A33] hover:bg-[#2E3927] text-[#EFE3CE] text-sm font-semibold inline-flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  Download Full JSON Backup
-                </a>
-
-                <button
-                  type="button"
-                  onClick={exportOrdersCsv}
-                  className="px-5 py-3 rounded-full bg-[#2D1C14] hover:bg-[#462B1F] text-[#EFE3CE] text-sm font-semibold inline-flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  Export Orders CSV
-                </button>
-
-                <label className="px-5 py-3 rounded-full border border-[#8B6441]/50 hover:bg-[#DFCEB4] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  {restoringBackup ? "Restoring..." : "Restore JSON Backup"}
-                  <input
-                    type="file"
-                    accept="application/json,.json"
-                    className="hidden"
-                    disabled={restoringBackup}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleRestoreFile(f);
-                      e.target.value = "";
+          {/* 6. GIFTS & OASES */}
+          {tab === "gifts" && (
+            <div className="space-y-8">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-serif font-semibold text-2xl">Keepsake Gift Boxes</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingGift({ ...EMPTY_GIFT, sortOrder: gifts.length + 1 });
+                      setIsNewGift(true);
                     }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            {analyticsRows.length > 0 && (
-              <div className="rounded-3xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-6 space-y-3">
-                <h3 className="font-serif font-semibold text-xl">Recent Daily Analytics</h3>
-                <div className="divide-y divide-[#B88B4A]/25 text-xs tabular-nums">
-                  {analyticsRows.slice(0, 14).map((r) => (
-                    <div key={r.date} className="py-2 flex justify-between">
-                      <strong>{r.date}</strong>
-                      <span>
-                        Views: {r.page_views} · WhatsApp: {r.whatsapp_clicks} · Orders:{" "}
-                        {r.orders_count}
-                      </span>
+                    className="px-4 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Gift Box
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {gifts.map((g) => (
+                    <div key={g.id} className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-serif font-semibold text-lg truncate">{g.name}</div>
+                        <div className="text-xs text-[#583F2F] tabular-nums">
+                          ৳{g.samplePriceBdt} · {g.slots} slots · Stock {g.stockQty}
+                        </div>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingGift({ ...g, imageUrl: g.imageUrl || "" });
+                            setIsNewGift(false);
+                          }}
+                          className="p-2 rounded-xl border border-[#8B6441]/35 hover:bg-[#DFCEB4]"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGift(g.id)}
+                          className="p-2 rounded-xl border border-[#7C4227]/35 text-[#7C4227]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
-            )}
-          </div>
-        )}
-      </div>
 
-      {/* Product Edit Modal */}
-      {editingProduct && (
-        <div
-          className="fixed inset-0 z-50 bg-[#1E130D]/72 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setEditingProduct(null)}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveProduct}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-6 sm:p-8 space-y-4 text-xs"
-          >
-            <h3 className="font-serif font-semibold text-2xl">
-              {isNewProduct ? "Add Date Variety" : `Edit ${editingProduct.name}`}
-            </h3>
+              <div className="space-y-4">
+                <h2 className="font-serif font-semibold text-2xl flex items-center gap-2">
+                  <MapPin className="w-5 h-5 text-[#7C4227]" /> Oasis Regions
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {regions.map((r) => (
+                    <div key={r.id} className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-serif font-semibold text-lg">{r.name}</div>
+                        <div className="text-xs text-[#583F2F] truncate">{r.subtitle}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingRegion({ ...r, imageUrl: r.imageUrl || "" })}
+                        className="px-3 py-2 rounded-xl border border-[#8B6441]/35 hover:bg-[#DFCEB4] text-xs font-semibold"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                disabled={!isNewProduct}
-                placeholder="Slug ID (e.g. barhi-gold)"
-                value={editingProduct.id}
-                onChange={(e) =>
-                  setEditingProduct({ ...editingProduct, id: e.target.value.toLowerCase() })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 disabled:opacity-60"
-              />
-              <input
-                type="text"
-                required
-                placeholder="Name"
-                value={editingProduct.name}
-                onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Arabic label"
-                value={editingProduct.arabic}
-                onChange={(e) => setEditingProduct({ ...editingProduct, arabic: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                required
-                placeholder="Origin"
-                value={editingProduct.origin}
-                onChange={(e) => setEditingProduct({ ...editingProduct, origin: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <select
-                value={editingProduct.category}
-                onChange={(e) =>
-                  setEditingProduct({
-                    ...editingProduct,
-                    category: e.target.value as ProductRecord["category"],
-                  })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+          {/* 7. COUPONS (with Start & Expiry Dates!) */}
+          {tab === "coupons" && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="font-serif font-semibold text-2xl">Coupons &amp; Discounts</h2>
+                <p className="text-xs text-[#583F2F]">
+                  Configure fixed or percentage promo codes with optional start date, expiry date, minimum spend, and usage cap.
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleCreateCoupon}
+                className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-4 text-xs"
               >
-                <option value="sacred">Madinah Origins (sacred)</option>
-                <option value="royal">Royal Table (royal)</option>
-                <option value="soft">Soft &amp; Melting (soft)</option>
-                <option value="everyday">Everyday (everyday)</option>
-              </select>
-              <select
-                value={editingProduct.ripeness}
-                onChange={(e) =>
-                  setEditingProduct({
-                    ...editingProduct,
-                    ripeness: e.target.value as ProductRecord["ripeness"],
-                  })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              >
-                <option value="Khalal">Khalal</option>
-                <option value="Rutab">Rutab</option>
-                <option value="Tamr">Tamr</option>
-              </select>
-              <input
-                type="number"
-                required
-                min={0}
-                placeholder="Price (৳)"
-                value={editingProduct.samplePriceBdt}
-                onChange={(e) =>
-                  setEditingProduct({ ...editingProduct, samplePriceBdt: Number(e.target.value) })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="number"
-                required
-                min={0}
-                placeholder="Stock Qty"
-                value={editingProduct.stockQty}
-                onChange={(e) =>
-                  setEditingProduct({ ...editingProduct, stockQty: Number(e.target.value) })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Pack weight (500 g)"
-                value={editingProduct.packWeight}
-                onChange={(e) =>
-                  setEditingProduct({ ...editingProduct, packWeight: e.target.value })
-                }
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Badge (optional)"
-                value={editingProduct.badge || ""}
-                onChange={(e) => setEditingProduct({ ...editingProduct, badge: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Flavor notes (comma separated)"
-                value={flavorInput}
-                onChange={(e) => setFlavorInput(e.target.value)}
-                className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Texture"
-                value={editingProduct.texture}
-                onChange={(e) => setEditingProduct({ ...editingProduct, texture: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Suggested pairing"
-                value={editingProduct.pairing}
-                onChange={(e) => setEditingProduct({ ...editingProduct, pairing: e.target.value })}
-                className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <textarea
-                rows={2}
-                placeholder="Editorial tasting story..."
-                value={editingProduct.story}
-                onChange={(e) => setEditingProduct({ ...editingProduct, story: e.target.value })}
-                className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-                <input
-                  type="text"
-                  placeholder="Image URL (or upload below)"
-                  value={editingProduct.imageUrl || ""}
-                  onChange={(e) =>
-                    setEditingProduct({ ...editingProduct, imageUrl: e.target.value })
-                  }
-                  className="flex-1 min-w-[200px] px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-                <label className="px-4 py-2.5 rounded-xl bg-[#2D1C14] text-[#EFE3CE] font-semibold cursor-pointer">
-                  {uploadingImage ? "Uploading..." : "Upload Photo"}
+                <div className="font-semibold text-sm">Create New Coupon</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="CODE (e.g. EID2027)"
+                    value={newCoupon.code}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value.toUpperCase() })}
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 uppercase font-semibold"
+                  />
+                  <select
+                    value={newCoupon.discount_type}
+                    onChange={(e) =>
+                      setNewCoupon({ ...newCoupon, discount_type: e.target.value as "fixed" | "percent" })
+                    }
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  >
+                    <option value="fixed">Fixed (৳)</option>
+                    <option value="percent">Percent (%)</option>
+                  </select>
+                  <input
+                    type="number"
+                    required
+                    placeholder="Value"
+                    value={newCoupon.discount_value}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, discount_value: Number(e.target.value || 0) })}
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Min Order (৳)"
+                    value={newCoupon.min_order_bdt}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, min_order_bdt: Number(e.target.value || 0) })}
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Max Discount Cap (opt)"
+                    value={newCoupon.max_discount_bdt}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, max_discount_bdt: e.target.value })}
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Usage Limit (opt)"
+                    value={newCoupon.usage_limit}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, usage_limit: e.target.value })}
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                  />
+                  <label className="space-y-0.5 block">
+                    <span className="text-[10px] opacity-70">Start Date (opt)</span>
+                    <input
+                      type="date"
+                      value={newCoupon.starts_at}
+                      onChange={(e) => setNewCoupon({ ...newCoupon, starts_at: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                    />
+                  </label>
+                  <label className="space-y-0.5 block">
+                    <span className="text-[10px] opacity-70">Expiry Date (opt)</span>
+                    <input
+                      type="date"
+                      value={newCoupon.expires_at}
+                      onChange={(e) => setNewCoupon({ ...newCoupon, expires_at: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    placeholder="Short description..."
+                    value={newCoupon.description}
+                    onChange={(e) => setNewCoupon({ ...newCoupon, description: e.target.value })}
+                    className="flex-1 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold"
+                  >
+                    Create Coupon
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-3">
+                {coupons.map((c) => {
+                  const badge = getCouponBadge(c);
+                  return (
+                    <div
+                      key={c.id}
+                      className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-serif font-bold text-lg">{c.code}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span className="font-semibold text-[#7C4227]">
+                            {c.discount_type === "fixed" ? `৳${c.discount_value} off` : `${c.discount_value}% off`}
+                          </span>
+                        </div>
+                        <div className="text-[#583F2F] tabular-nums">
+                          Min ৳{c.min_order_bdt} · Used {c.used_count}
+                          {c.usage_limit ? `/${c.usage_limit}` : ""}
+                          {c.expires_at
+                            ? ` · Expires ${new Date(c.expires_at).toLocaleDateString()}`
+                            : " · No expiry"}
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleCoupon(c)}
+                          className="px-3 py-1.5 rounded-xl border border-[#8B6441]/35 font-semibold"
+                        >
+                          {c.is_active ? "Pause" : "Activate"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteCoupon(c.id)}
+                          className="p-2 rounded-xl border border-[#7C4227]/35 text-[#7C4227]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 8. STORE SETTINGS (Dynamic Brand, Sections, Floating Date, Payments, Shipping) */}
+          {tab === "settings" && (
+            <form onSubmit={handleSaveSettings} className="space-y-6 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif font-semibold text-2xl">Store Settings</h2>
+                  <p className="text-xs text-[#583F2F]">
+                    Control site name, section visibility, floating 3D date, bKash/payment options, shipping, and SEO.
+                  </p>
+                </div>
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-full bg-[#3C4A33] hover:bg-[#2E3927] text-[#EFE3CE] font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Save className="w-4 h-4" /> Save All Settings
+                </button>
+              </div>
+
+              {/* A. Storefront Sections & 3D Floating Date */}
+              <section className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-4">
+                <h3 className="font-serif font-semibold text-xl">Sections &amp; 3D Floating Date</h3>
+                <label className="flex items-center justify-between p-3.5 rounded-xl bg-[#DFCEB4] border border-[#B88B4A]/40 font-semibold cursor-pointer">
+                  <div>
+                    <div className="text-sm">Show Floating 3D Hero Date</div>
+                    <div className="text-[11px] font-normal text-[#583F2F]">
+                      Toggle the traveling 3D date that glides from the palm canopy into each section.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.show_floating_date !== false}
+                    onChange={(e) => setSettings({ ...settings, show_floating_date: e.target.checked })}
+                    className="w-5 h-5 accent-[#3C4A33]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {SECTION_LABELS.map((sec) => (
+                    <label
+                      key={sec.key}
+                      className="flex items-start justify-between gap-2 p-3 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/25 cursor-pointer"
+                    >
+                      <div>
+                        <div className="font-semibold">{sec.label}</div>
+                        <div className="text-[11px] text-[#583F2F]">{sec.hint}</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={vis[sec.key] !== false}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            section_visibility: { ...vis, [sec.key]: e.target.checked },
+                          })
+                        }
+                        className="mt-0.5 w-4 h-4 accent-[#3C4A33]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
+
+              {/* B. Brand & SEO */}
+              <section className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-3">
+                <h3 className="font-serif font-semibold text-xl">Site Identity, Branding &amp; SEO</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Site / Brand Name *</span>
+                    <input
+                      type="text"
+                      required
+                      value={settings.brand_name}
+                      onChange={(e) => setSettings({ ...settings, brand_name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 font-semibold"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">WhatsApp Number *</span>
+                    <input
+                      type="text"
+                      required
+                      value={settings.whatsapp_number}
+                      onChange={(e) => setSettings({ ...settings, whatsapp_number: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Browser SEO Title</span>
+                    <input
+                      type="text"
+                      value={settings.site_meta_title || ""}
+                      onChange={(e) => setSettings({ ...settings, site_meta_title: e.target.value })}
+                      placeholder="Muslim Corner — Luxury Arabian Dates"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Footer Copyright</span>
+                    <input
+                      type="text"
+                      value={settings.footer_copyright}
+                      onChange={(e) => setSettings({ ...settings, footer_copyright: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                    />
+                  </label>
+                </div>
+                <label className="space-y-1 block">
+                  <span className="font-semibold text-[#583F2F]">SEO Meta Description</span>
+                  <textarea
+                    rows={2}
+                    value={settings.site_meta_description || ""}
+                    onChange={(e) => setSettings({ ...settings, site_meta_description: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                </label>
+              </section>
+
+              {/* C. Payments (bKash / Nagad / Rocket / COD) */}
+              <section className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-4">
+                <h3 className="font-serif font-semibold text-xl">Payment Methods (bKash, Nagad, Rocket, COD)</h3>
+                <div className="flex flex-wrap gap-5 font-semibold">
+                  {(
+                    [
+                      ["cod_enabled", "Cash on Delivery"],
+                      ["bkash_enabled", "bKash"],
+                      ["nagad_enabled", "Nagad"],
+                      ["rocket_enabled", "Rocket"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings[key] !== false}
+                        onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })}
+                        className="accent-[#3C4A33]"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">bKash Number</span>
+                    <input
+                      type="text"
+                      value={settings.bkash_number}
+                      onChange={(e) => setSettings({ ...settings, bkash_number: e.target.value })}
+                      placeholder="01XXXXXXXXX"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">bKash Type</span>
+                    <select
+                      value={settings.bkash_account_type || "Personal"}
+                      onChange={(e) => setSettings({ ...settings, bkash_account_type: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                    >
+                      <option value="Personal">Personal (Send Money)</option>
+                      <option value="Merchant">Merchant (Payment)</option>
+                      <option value="Agent">Agent (Cash Out)</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Nagad Number</span>
+                    <input
+                      type="text"
+                      value={settings.nagad_number}
+                      onChange={(e) => setSettings({ ...settings, nagad_number: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Rocket Number</span>
+                    <input
+                      type="text"
+                      value={settings.rocket_number}
+                      onChange={(e) => setSettings({ ...settings, rocket_number: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={settings.payment_instructions_en || ""}
+                    onChange={(e) => setSettings({ ...settings, payment_instructions_en: e.target.value })}
+                    placeholder="Extra payment note (English)"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                  <input
+                    type="text"
+                    value={settings.payment_instructions_bn || ""}
+                    onChange={(e) => setSettings({ ...settings, payment_instructions_bn: e.target.value })}
+                    placeholder="পেমেন্ট নির্দেশনা (বাংলা)"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 font-bn"
+                  />
+                </div>
+              </section>
+
+              {/* D. Shipping, Stock Alerts & Announcement */}
+              <section className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-5 space-y-4">
+                <h3 className="font-serif font-semibold text-xl">Shipping, Stock Alerts &amp; Banner</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Dhaka Delivery (৳)</span>
+                    <input
+                      type="number"
+                      value={settings.delivery_charge_dhaka}
+                      onChange={(e) => setSettings({ ...settings, delivery_charge_dhaka: Number(e.target.value || 0) })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Outside Dhaka (৳)</span>
+                    <input
+                      type="number"
+                      value={settings.delivery_charge_outside}
+                      onChange={(e) => setSettings({ ...settings, delivery_charge_outside: Number(e.target.value || 0) })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Free Ship Over (৳)</span>
+                    <input
+                      type="number"
+                      value={settings.free_shipping_threshold}
+                      onChange={(e) => setSettings({ ...settings, free_shipping_threshold: Number(e.target.value || 0) })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-semibold text-[#583F2F]">Low Stock Alert ≤</span>
+                    <input
+                      type="number"
+                      value={settings.low_stock_threshold ?? 10}
+                      onChange={(e) => setSettings({ ...settings, low_stock_threshold: Number(e.target.value || 0) })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <label className="inline-flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={settings.show_announcement}
+                    onChange={(e) => setSettings({ ...settings, show_announcement: e.target.checked })}
+                    className="accent-[#3C4A33]"
+                  />
+                  Show Top Announcement Banner
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={settings.announcement_text_en}
+                    onChange={(e) => setSettings({ ...settings, announcement_text_en: e.target.value })}
+                    placeholder="Announcement (English)"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                  <input
+                    type="text"
+                    value={settings.announcement_text_bn}
+                    onChange={(e) => setSettings({ ...settings, announcement_text_bn: e.target.value })}
+                    placeholder="ঘোষণা (বাংলা)"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 font-bn"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={settings.footer_phone}
+                    onChange={(e) => setSettings({ ...settings, footer_phone: e.target.value })}
+                    placeholder="Footer Phone"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                  <input
+                    type="text"
+                    value={settings.footer_email}
+                    onChange={(e) => setSettings({ ...settings, footer_email: e.target.value })}
+                    placeholder="Footer Email"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                  <input
+                    type="text"
+                    value={settings.footer_address}
+                    onChange={(e) => setSettings({ ...settings, footer_address: e.target.value })}
+                    placeholder="Footer Address"
+                    className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
+                  />
+                </div>
+              </section>
+            </form>
+          )}
+
+          {/* 9. BACKUP & RECOVERY */}
+          {tab === "backup" && (
+            <div className="rounded-2xl border border-[#B88B4A]/35 bg-[#F4EBD9] p-6 space-y-4">
+              <h2 className="font-serif font-semibold text-2xl">Full Portable Backup &amp; Recovery</h2>
+              <p className="text-xs text-[#583F2F] max-w-xl">
+                Exports all <strong>9 database tables</strong> (settings, categories, products, variants, gifts, oasis regions, coupons, orders, analytics) as one portable JSON file — zero vendor lock-in.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href="/api/admin/backup"
+                  className="px-5 py-3 rounded-full bg-[#3C4A33] text-[#EFE3CE] text-xs font-semibold inline-flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4" /> Download Full JSON Backup
+                </a>
+                <label className="px-5 py-3 rounded-full border border-[#8B6441]/45 bg-[#EDE3D0] hover:bg-[#DFCEB4] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  {restoringBackup ? "Restoring..." : "Restore From JSON"}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="application/json"
                     className="hidden"
-                    onChange={async (e) => {
+                    onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (!f) return;
-                      const url = await uploadMediaFile(f, "varieties");
-                      if (url) setEditingProduct({ ...editingProduct, imageUrl: url });
+                      if (f) handleRestoreFile(f);
                     }}
                   />
                 </label>
               </div>
-              <label className="inline-flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={editingProduct.isActive}
-                  onChange={(e) =>
-                    setEditingProduct({ ...editingProduct, isActive: e.target.checked })
-                  }
-                />
-                Active (visible on storefront)
-              </label>
-              <label className="inline-flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={editingProduct.isFeatured}
-                  onChange={(e) =>
-                    setEditingProduct({ ...editingProduct, isFeatured: e.target.checked })
-                  }
-                />
-                Featured harvest
-              </label>
             </div>
+          )}
+        </main>
+      </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingProduct(null)}
-                className="px-4 py-2.5 rounded-full border border-[#8B6441]/40"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold"
-              >
-                Save Variety
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* Product Modal (Details + Multi-Image + Variants) */}
+      {editingProduct && (
+        <AdminProductModal
+          product={editingProduct}
+          isNew={isNewProduct}
+          categories={categories}
+          onClose={() => setEditingProduct(null)}
+          onSaved={loadAll}
+          onUpload={uploadMediaFile}
+          uploadingImage={uploadingImage}
+          notify={notify}
+        />
       )}
 
       {/* Gift Box Modal */}
       {editingGift && (
         <div
-          className="fixed inset-0 z-50 bg-[#1E130D]/72 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E130D]/72 backdrop-blur-sm"
           onClick={() => setEditingGift(null)}
         >
           <form
-            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveGift}
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-6 space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-6 space-y-4 text-xs soft-oasis-shadow"
           >
-            <h3 className="font-serif font-semibold text-2xl">
-              {isNewGift ? "Add Gift Box" : `Edit ${editingGift.name}`}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                required
-                disabled={!isNewGift}
-                placeholder="Slug ID (e.g. eid-royal)"
-                value={editingGift.id}
-                onChange={(e) =>
-                  setEditingGift({ ...editingGift, id: e.target.value.toLowerCase() })
-                }
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 disabled:opacity-60"
-              />
-              <input
-                type="number"
-                min={0}
-                placeholder="Sort Order"
-                value={editingGift.sortOrder}
-                onChange={(e) =>
-                  setEditingGift({ ...editingGift, sortOrder: Number(e.target.value) })
-                }
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                required
-                placeholder="Gift Box Name (English)"
-                value={editingGift.name}
-                onChange={(e) => setEditingGift({ ...editingGift, name: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Gift Box Name (Bangla)"
-                value={editingGift.nameBn || ""}
-                onChange={(e) => setEditingGift({ ...editingGift, nameBn: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 font-bn"
-              />
-            </div>
-            <input
-              type="text"
-              placeholder="Subtitle / Description"
-              value={editingGift.subtitle}
-              onChange={(e) => setEditingGift({ ...editingGift, subtitle: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-            />
-            <div className="grid grid-cols-3 gap-2">
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Price (৳)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={editingGift.samplePriceBdt}
-                  onChange={(e) =>
-                    setEditingGift({ ...editingGift, samplePriceBdt: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Slots</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={editingGift.slots}
-                  onChange={(e) => setEditingGift({ ...editingGift, slots: Number(e.target.value) })}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="font-semibold text-[#583F2F]">Stock</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={editingGift.stockQty}
-                  onChange={(e) =>
-                    setEditingGift({ ...editingGift, stockQty: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-                />
-              </label>
-            </div>
-            <div className="space-y-1.5">
-              <span className="font-semibold text-[#583F2F] block">Included Date Varieties</span>
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/30">
-                {products.map((prod) => {
-                  const checked = editingGift.defaultIds.includes(prod.id);
-                  return (
-                    <label
-                      key={prod.id}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border cursor-pointer ${
-                        checked
-                          ? "bg-[#2D1C14] text-[#EFE3CE] border-[#2D1C14]"
-                          : "bg-[#F4EBD9] border-[#8B6441]/35"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        className="sr-only"
-                        onChange={() => {
-                          const next = checked
-                            ? editingGift.defaultIds.filter((id) => id !== prod.id)
-                            : [...editingGift.defaultIds, prod.id];
-                          setEditingGift({ ...editingGift, defaultIds: next });
-                        }}
-                      />
-                      <span>{prod.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Custom box tray image URL (optional)"
-                value={editingGift.imageUrl || ""}
-                onChange={(e) => setEditingGift({ ...editingGift, imageUrl: e.target.value })}
-                className="flex-1 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <label className="px-3.5 py-2.5 rounded-xl bg-[#2D1C14] text-[#EFE3CE] font-semibold cursor-pointer">
-                {uploadingImage ? "..." : "Upload Photo"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const url = await uploadMediaFile(f, "gifts");
-                    if (url) setEditingGift({ ...editingGift, imageUrl: url });
-                  }}
-                />
-              </label>
-            </div>
-            <label className="inline-flex items-center gap-2 font-semibold">
-              <input
-                type="checkbox"
-                checked={editingGift.isActive}
-                onChange={(e) => setEditingGift({ ...editingGift, isActive: e.target.checked })}
-              />
-              Active (visible in gifting section)
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingGift(null)}
-                className="px-4 py-2 rounded-full border border-[#8B6441]/40"
-              >
-                Cancel
+            <div className="flex justify-between items-center">
+              <h3 className="font-serif font-semibold text-2xl">{isNewGift ? "New Gift Box" : "Edit Gift Box"}</h3>
+              <button type="button" onClick={() => setEditingGift(null)} className="p-2 rounded-full border border-[#8B6441]/35">
+                <X className="w-4 h-4" />
               </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold"
-              >
-                Save Gift Box
-              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input type="text" required disabled={!isNewGift} placeholder="ID slug" value={editingGift.id} onChange={(e) => setEditingGift({ ...editingGift, id: e.target.value })} className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 disabled:opacity-60" />
+              <input type="text" required placeholder="Name (EN)" value={editingGift.name} onChange={(e) => setEditingGift({ ...editingGift, name: e.target.value })} className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+              <input type="number" required placeholder="Price (৳)" value={editingGift.samplePriceBdt} onChange={(e) => setEditingGift({ ...editingGift, samplePriceBdt: Number(e.target.value || 0) })} className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums" />
+              <input type="number" required placeholder="Stock" value={editingGift.stockQty} onChange={(e) => setEditingGift({ ...editingGift, stockQty: Number(e.target.value || 0) })} className="px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35 tabular-nums" />
+            </div>
+            <input type="text" placeholder="Subtitle" value={editingGift.subtitle} onChange={(e) => setEditingGift({ ...editingGift, subtitle: e.target.value })} className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+            <div className="flex gap-2">
+              <input type="text" placeholder="Image URL" value={editingGift.imageUrl || ""} onChange={(e) => setEditingGift({ ...editingGift, imageUrl: e.target.value })} className="flex-1 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+              <label className="px-3.5 py-2.5 rounded-xl border border-[#8B6441]/35 cursor-pointer font-semibold">
+                Upload
+                <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const url = await uploadMediaFile(f, "gifts");
+                  if (url) setEditingGift((prev) => (prev ? { ...prev, imageUrl: url } : null));
+                }} />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="submit" className="px-6 py-2.5 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold">Save Gift Box</button>
             </div>
           </form>
         </div>
@@ -1919,127 +1640,36 @@ export function AdminDashboard() {
       {/* Region Edit Modal */}
       {editingRegion && (
         <div
-          className="fixed inset-0 z-50 bg-[#1E130D]/72 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E130D]/72 backdrop-blur-sm"
           onClick={() => setEditingRegion(null)}
         >
           <form
-            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveRegion}
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-6 space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-[#B88B4A]/45 bg-[#F4EBD9] p-6 space-y-4 text-xs soft-oasis-shadow"
           >
-            <h3 className="font-serif font-semibold text-2xl">Edit {editingRegion.name}</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                placeholder="Region Name"
-                value={editingRegion.name}
-                onChange={(e) => setEditingRegion({ ...editingRegion, name: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Subtitle"
-                value={editingRegion.subtitle}
-                onChange={(e) => setEditingRegion({ ...editingRegion, subtitle: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
+            <div className="flex justify-between items-center">
+              <h3 className="font-serif font-semibold text-2xl">Edit Region: {editingRegion.name}</h3>
+              <button type="button" onClick={() => setEditingRegion(null)} className="p-2 rounded-full border border-[#8B6441]/35">
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <textarea
-              rows={3}
-              placeholder="Region story"
-              value={editingRegion.story}
-              onChange={(e) => setEditingRegion({ ...editingRegion, story: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                placeholder="Coordinates"
-                value={editingRegion.coordinates}
-                onChange={(e) => setEditingRegion({ ...editingRegion, coordinates: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Elevation note"
-                value={editingRegion.elevationNote}
-                onChange={(e) => setEditingRegion({ ...editingRegion, elevationNote: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Harvest window"
-                value={editingRegion.harvestWindow}
-                onChange={(e) => setEditingRegion({ ...editingRegion, harvestWindow: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <input
-                type="text"
-                placeholder="Annual yield"
-                value={editingRegion.annualYield}
-                onChange={(e) => setEditingRegion({ ...editingRegion, annualYield: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-            </div>
-            <input
-              type="text"
-              placeholder="Soil description"
-              value={editingRegion.soil}
-              onChange={(e) => setEditingRegion({ ...editingRegion, soil: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-            />
-            <input
-              type="text"
-              placeholder="Signature varieties (comma-separated)"
-              value={(editingRegion.signatureVarieties || []).join(", ")}
-              onChange={(e) =>
-                setEditingRegion({
-                  ...editingRegion,
-                  signatureVarieties: e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-              className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-            />
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Image URL"
-                value={editingRegion.imageUrl || ""}
-                onChange={(e) => setEditingRegion({ ...editingRegion, imageUrl: e.target.value })}
-                className="flex-1 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35"
-              />
-              <label className="px-3.5 py-2.5 rounded-xl bg-[#2D1C14] text-[#EFE3CE] font-semibold cursor-pointer">
-                {uploadingImage ? "..." : "Upload"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const url = await uploadMediaFile(f, "regions");
-                    if (url) setEditingRegion({ ...editingRegion, imageUrl: url });
-                  }}
-                />
+            <input type="text" value={editingRegion.subtitle} onChange={(e) => setEditingRegion({ ...editingRegion, subtitle: e.target.value })} placeholder="Subtitle" className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+            <textarea rows={3} value={editingRegion.story} onChange={(e) => setEditingRegion({ ...editingRegion, story: e.target.value })} placeholder="Region story" className="w-full px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+            <div className="flex gap-2">
+              <input type="text" value={editingRegion.imageUrl || ""} onChange={(e) => setEditingRegion({ ...editingRegion, imageUrl: e.target.value })} placeholder="Background image URL" className="flex-1 px-3 py-2.5 rounded-xl bg-[#EDE3D0] border border-[#8B6441]/35" />
+              <label className="px-3.5 py-2.5 rounded-xl border border-[#8B6441]/35 cursor-pointer font-semibold">
+                Upload
+                <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const url = await uploadMediaFile(f, "regions");
+                  if (url) setEditingRegion((prev) => (prev ? { ...prev, imageUrl: url } : null));
+                }} />
               </label>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingRegion(null)}
-                className="px-4 py-2 rounded-full border border-[#8B6441]/40"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold"
-              >
-                Save Region
-              </button>
+            <div className="flex justify-end">
+              <button type="submit" className="px-6 py-2.5 rounded-full bg-[#3C4A33] text-[#EFE3CE] font-semibold">Save Region</button>
             </div>
           </form>
         </div>

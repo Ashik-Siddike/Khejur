@@ -30,6 +30,7 @@ interface CinematicOasisWorldProps {
   atmosphere: "dawn" | "maghrib";
   maskLeftForHero: boolean;
   isMobileLayout: boolean;
+  showFloatingDate?: boolean;
 }
 
 function PollenAtmosphere({ isDark }: { isDark: boolean }) {
@@ -241,6 +242,7 @@ function RealPalmAndHeroDate({
   iftarPastRef,
   iftarBowlNdcRef,
   atmosphere,
+  showFloatingDate = true,
 }: CinematicOasisWorldProps) {
   const isDark = atmosphere === "maghrib";
   const { camera, size } = useThree();
@@ -593,11 +595,13 @@ function RealPalmAndHeroDate({
         tmpCamLook.lerpVectors(bLook, camTravelLook, h);
       }
 
-      if (hp < 0.56 && fallingDateRef.current) {
+      if ((hp < 0.56 || !showFloatingDate) && fallingDateRef.current) {
         fallingDateRef.current.visible = false;
       }
       const handoffFade =
-        isPortrait && hp >= 0.94
+        !showFloatingDate
+          ? 0
+          : isPortrait && hp >= 0.94
           ? 1.0 - THREE.MathUtils.smoothstep(hp, 0.94, 0.99)
           : 1.0;
       setFallingOpacity(handoffFade);
@@ -619,7 +623,10 @@ function RealPalmAndHeroDate({
       camera.lookAt(lookTargetRef.current);
 
       if (fallingDateRef.current) {
-        if (pastIftar || (inIftar && iftarP >= 0.98)) {
+        if (!showFloatingDate) {
+          setFallingOpacity(0);
+          fallingDateRef.current.visible = false;
+        } else if (pastIftar || (inIftar && iftarP >= 0.98)) {
           // Date has gracefully dropped into the Iftar bowl — rest vanished until scrolling back up!
           setFallingOpacity(0);
           fallingDateRef.current.visible = false;

@@ -4,6 +4,8 @@ export interface CartItem {
   key: string;
   kind: "product" | "gift";
   id: string;
+  variantId?: string;
+  variantLabel?: string;
   name: string;
   subtitle: string;
   unitPriceBdt: number;
